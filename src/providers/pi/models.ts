@@ -1260,6 +1260,7 @@ export async function createPiModelRuntime(
     const heard = () => clearTimeout(silenceTimer);
     const guardedFetch =
       access.provider === 'compatible' ||
+      access.provider === 'cortecs' ||
       access.provider === 'radius' ||
       access.provider === 'cloudflare-workers-ai' ||
       access.provider === 'cloudflare-ai-gateway' ||
@@ -1267,7 +1268,7 @@ export async function createPiModelRuntime(
       Boolean(usage);
     const sent = audio?.context ?? context;
     const replay =
-      access.provider === 'compatible'
+      access.provider === 'compatible' || access.provider === 'cortecs'
         ? { ...sent, messages: portableToolCallIds(sent.messages, target.id) }
         : sent;
     const output = Math.min(options?.maxTokens ?? target.maxTokens, target.maxTokens);
