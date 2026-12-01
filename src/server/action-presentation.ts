@@ -1,6 +1,7 @@
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { shorten } from '../shared/text.ts';
 
 const apps: Record<string, string> = {
   GMAIL: 'Gmail',
@@ -400,6 +401,7 @@ const tools: Record<string, string> = {
   'read source': 'Read a source',
   flights: 'Searched flights',
   browser: 'Used the browser',
+  'browser run': 'Used the browser',
   'sign in': 'Signed in',
   pay: 'Entered a card',
   'browser session': 'Opened a saved session',
@@ -472,10 +474,25 @@ const host = (origin: unknown) => {
   }
 };
 
-const quoted = (text: string) => `“${text.length > 80 ? `${text.slice(0, 79)}…` : text}”`;
+const quoted = (text: string) => `“${shorten(text, 80)}”`;
 
 const dollarsOrNone = (value: unknown, label: string) =>
   value === null ? `no ${label}` : `${label} $${String(value)}`;
+
+export function objectIds(value: unknown, key = 'id') {
+  const ids = new Set<string>();
+  const pending: Array<[unknown, number]> = [[value, 0]];
+  for (let visited = 0; pending.length && visited < 500 && ids.size < 20; visited++) {
+    const [item, depth] = pending.pop()!;
+    if (!item || typeof item !== 'object' || depth > 4) continue;
+    for (const [name, child] of Object.entries(item)) {
+      const text = typeof child === 'string' || typeof child === 'number' ? String(child) : '';
+      if ((!key || name === key) && /^[^\s]{4,200}$/.test(text)) ids.add(text);
+      else if (child && typeof child === 'object') pending.push([child, depth + 1]);
+    }
+  }
+  return [...ids];
+}
 
 export function recordedTitle(action: string) {
   if (action === 'NOD_browser') return 'Browser';

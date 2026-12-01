@@ -1,10 +1,10 @@
 {
-  "version": "0.9.1",
-  "previousTag": "nod-v0.9.0",
-  "source": "71a46bf5499efd6e24a5a8d33dd2d4b8a92f3079",
-  "highlights": "## ✋ Nod asks less\n\nNod now aims to ask only before steps that commit you to something. That means sending, posting, booking, paying, deleting or changing your account. Searching, comparing, picking dates or passengers and filling in forms go ahead without a question.\n\nTry telling Nod: “Find the cheapest flight from Berlin to Lisbon next Friday for two adults. Don’t book anything.” Nod searches and reports back. It asks before it books or pays.\n\nWant a check first? Say “ask me before you send it.” Nod shows you the exact action and waits for your yes.\n\n## 📅 See what your schedules are doing\n\nOpen a scheduled run to see its current activity and completed steps. Each completed step appears once.\n\n## Also in this release\n\n- **Telegram:** Approve or decline requests with buttons in Telegram.\n- **Models:** When a provider rejects your key, Nod asks you to reconnect. Failed connections keep the service’s reason.\n- **Connections:** Rename custom MCP connections.\n- **Chat:** Paste a link over selected text to turn it into a link.\n- **Startup help:** Send a startup report even when chat cannot open.\n- **Privacy:** Bug reports mask more personal details. Review the report before you send it.\n- **Mac updates:** Update checks wait until an update already in progress finishes.",
+  "version": "0.10.6",
+  "previousTag": "nod-v0.10.5",
+  "source": "4f06c87443c26becb6c451b1d4825c1a8426a062",
+  "highlights": "This update gets WhatsApp working with Nod again.\n\n## Fixed in this release\n\n- **WhatsApp connects again:** since 1 December, WhatsApp turned away Nod's connection, so setup showed no QR code and linked phones kept trying to reconnect. Nod now connects with the version WhatsApp currently accepts, and the QR code shows again. A phone you linked earlier tries to reconnect by itself after the update. If WhatsApp still shows as disconnected, open **Channels** and select **Reconnect** on WhatsApp.",
   "video": {
-    "url": "https://github.com/user-attachments/assets/18835c1c-118f-41a8-91c5-f93cac6cc871",
-    "releaseSha256": "c080d28500d1d3a8be116dd54383bf93adb8ebbad0d23df165743e1a59e18d55"
+    "url": "https://github.com/user-attachments/assets/a6d99e04-bb4b-43ad-9afe-134a0ff8dffd",
+    "releaseSha256": "dc6ab354d7888e1963a07534265b43219b67c1a1ffca2481ff4e8ec1a6908659"
   }
 }
