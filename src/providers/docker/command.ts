@@ -94,10 +94,10 @@ function botEnvironment(home: string) {
     `PIPX_HOME=${home}/.local/pipx`,
     `PIPX_BIN_DIR=${home}/.local/bin`,
     `PATH=${home}/.local/bin:/opt/nod-artifacts/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
-  ].flatMap((value) => ['--env', value]);
+  ];
 }
 
-const workspaceCommandProgram = `import os,sys,json,base64,selectors,subprocess,signal,time,threading,re,tempfile,shutil,glob
+export const workspaceCommandProgram = `import os,sys,json,base64,selectors,subprocess,signal,time,threading,re,tempfile,shutil,glob
 import ctypes
 try: ctypes.CDLL(None,use_errno=True).prctl(36,1,0,0,0)
 except Exception: pass
@@ -350,17 +350,30 @@ export type WorkspaceCommandLauncher = (
   options: SpawnOptionsWithoutStdio,
 ) => ChildProcessWithoutNullStreams;
 
+export type WorkspaceTransport = (
+  uid: number,
+  gid: number,
+  workdir: string,
+  environment: string[],
+) => CommandProcess;
+
 function launcher(options: {
   container: string;
   threadId: string;
   cli?: ConnectedCli;
   bot?: BotAccount;
   spawn?: WorkspaceCommandLauncher;
+  transport?: WorkspaceTransport;
 }) {
   if (!/^nod-workspace(?:-[a-zA-Z0-9_-]+)?$/.test(options.container))
     throw new Error('WORKSPACE_CONTAINER must identify a Nod workspace.');
   const id = threadIdentity(options.threadId);
   const bot = !options.cli && options.bot ? botAccount(options.bot) : undefined;
+  const uid = options.cli ? connectedUser(options.cli) : (bot?.uid ?? 1000);
+  const gid = options.cli ? 1002 : bot ? botGroup : 1000;
+  const environment = bot ? botEnvironment(`/workspace/${id}/bots/${bot.id}/.home`) : [];
+  const transport = options.transport;
+  if (transport) return (workdir: string) => () => transport(uid, gid, workdir, environment);
   return (workdir: string) => () =>
     (options.spawn ?? spawn)(
       'docker',
@@ -368,12 +381,8 @@ function launcher(options: {
         'exec',
         '-i',
         '--user',
-        options.cli
-          ? `${connectedUser(options.cli)}:1002`
-          : bot
-            ? `${bot.uid}:${botGroup}`
-            : 'node',
-        ...(bot ? botEnvironment(`/workspace/${id}/bots/${bot.id}/.home`) : []),
+        options.cli || bot ? `${uid}:${gid}` : 'node',
+        ...environment.flatMap((value) => ['--env', value]),
         '--workdir',
         workdir,
         options.container,
@@ -416,6 +425,7 @@ export async function runWorkspaceCommand(options: {
   spawn?: WorkspaceCommandLauncher;
   drainTimeoutMs?: number;
   transportGraceMs?: number;
+  transport?: WorkspaceTransport;
 }): Promise<{ stdout: Buffer; stderr: Buffer; exitCode: number }> {
   const launch = launcher(options);
   try {
@@ -435,6 +445,7 @@ export async function retireWorkspaceBot(options: {
   threadId: string;
   bot: BotAccount;
   spawn?: WorkspaceCommandLauncher;
+  transport?: WorkspaceTransport;
 }) {
   const bot = botAccount(options.bot);
   await stopUser(launcher(options)('/var/tmp'));
@@ -455,7 +466,7 @@ export async function retireWorkspaceBot(options: {
     );
 }
 
-function runSupervisedCommand(options: {
+export function runSupervisedCommand(options: {
   args: string[];
   input?: string;
   environment?: Record<string, string>;
