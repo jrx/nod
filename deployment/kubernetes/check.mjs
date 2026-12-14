@@ -230,7 +230,7 @@ try {
     const { default: assert } = await import('node:assert/strict');
     const { execFileSync } = await import('node:child_process');
     const { randomUUID } = await import('node:crypto');
-    const { mkdir, readFile, rm } = await import('node:fs/promises');
+    const { mkdir, readdir, readFile, rm } = await import('node:fs/promises');
     const { setTimeout: delay } = await import('node:timers/promises');
     const { createDefaultAdapters } = await import('/app/src/server/composition.ts');
     const { pool } = await import('/app/src/server/db.ts');
@@ -293,6 +293,28 @@ try {
       await cancelled;
       await delay(4000);
       assert.equal((await session.exec('test ! -e escaped')).exitCode, 0);
+      let streaming;
+      const interruptedStarted = new Promise((resolve) => {
+        streaming = resolve;
+      });
+      const interrupted = assert.rejects(
+        session.exec('echo ready; sleep 5; touch interrupted', {
+          onData: (chunk) => {
+            if (chunk.toString().includes('ready')) streaming();
+          },
+        }),
+        /Its processes are confirmed stopped and its result is unknown\. The workspace is available\./,
+      );
+      await interruptedStarted;
+      for (const pid of await readdir('/proc')) {
+        if (!/^\d+$/.test(pid)) continue;
+        const args = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0');
+        if (args[0] === 'kubectl' && args.includes('nod-workspace-0'))
+          process.kill(Number(pid), 'SIGKILL');
+      }
+      await interrupted;
+      await delay(6000);
+      assert.equal((await session.exec('test ! -e interrupted')).exitCode, 0);
       const bot = { id: randomUUID(), uid: 100_007 };
       const helper = workspace.open({
         threadId: id,
@@ -382,7 +404,7 @@ try {
       assert.equal((await request('synthetic-invalid-token')).status, 401);
       assert.equal((await request(process.env.NOD_AUTH_TOKEN)).status, 200);
       console.log(
-        'PASS Kubernetes startup, authentication, workspace and bot identity, binary files, cancellation, token isolation, restricted RBAC, and Chromium interaction.',
+        'PASS Kubernetes startup, authentication, workspace and bot identity, binary files, cancellation, interrupted command recovery, token isolation, restricted RBAC, and Chromium interaction.',
       );
     } finally {
       await browser.dispose();

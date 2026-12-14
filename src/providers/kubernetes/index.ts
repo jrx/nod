@@ -10,7 +10,7 @@ import {
   botGroup,
   connectedUser,
   retireWorkspaceBot,
-  runSupervisedCommand,
+  runUserCommand,
   workspaceCommandProgram,
   type BotAccount,
 } from '../docker/command.ts';
@@ -38,7 +38,7 @@ export function createKubernetesWorkspace(options: {
   namespace: string;
   workspaceRoot: string;
 }): Workspace {
-  const launch = (id: string, workdir: string, cli?: ConnectedCli, owner?: BotAccount) => {
+  const launch = (id: string, cli?: ConnectedCli, owner?: BotAccount) => {
     const bot = !cli && owner ? botAccount(owner) : undefined;
     const environment = bot
       ? botEnvironment(`/workspace/${threadIdentity(id)}/bots/${bot.id}/.home`)
@@ -49,7 +49,7 @@ export function createKubernetesWorkspace(options: {
           'PIPX_HOME=/home/node/.local/pipx',
           'PIPX_BIN_DIR=/home/node/.local/bin',
         ];
-    return () =>
+    return (workdir: string) => () =>
       exec(options.namespace, 'nod-workspace-0', [
         '/usr/bin/setpriv',
         '--reuid',
@@ -76,17 +76,10 @@ export function createKubernetesWorkspace(options: {
       ]);
   };
   const run = (id: string, args: string[], input: CommandInput & { cli?: ConnectedCli }) =>
-    runSupervisedCommand({
-      ...input,
-      args,
-      transportGraceMs: 10_000,
-      launch: launch(
-        id,
-        input.cli ? '/var/tmp' : `/workspace/${threadIdentity(id)}`,
-        input.cli,
-        input.bot,
-      ),
-    });
+    runUserCommand(
+      { ...input, threadId: id, args, transportGraceMs: 10_000 },
+      launch(id, input.cli, input.bot),
+    );
   return createCommandWorkspace({
     workspaceRoot: options.workspaceRoot,
     instructions:
@@ -97,7 +90,7 @@ export function createKubernetesWorkspace(options: {
       retireWorkspaceBot({
         threadId: id,
         bot,
-        launch: (owner) => launch(id, '/var/tmp', undefined, owner),
+        launch: (owner) => launch(id, undefined, owner)('/var/tmp'),
       }),
   });
 }

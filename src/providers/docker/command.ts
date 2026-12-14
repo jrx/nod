@@ -422,7 +422,13 @@ export async function runWorkspaceCommand(options: {
   drainTimeoutMs?: number;
   transportGraceMs?: number;
 }): Promise<{ stdout: Buffer; stderr: Buffer; exitCode: number }> {
-  const launch = workspaceLauncher(options);
+  return runUserCommand(options, workspaceLauncher(options));
+}
+
+export async function runUserCommand(
+  options: Omit<Parameters<typeof runSupervisedCommand>[0], 'launch'> & { threadId: string },
+  launch: (workdir: string) => () => CommandProcess,
+) {
   try {
     return await runSupervisedCommand({
       ...options,

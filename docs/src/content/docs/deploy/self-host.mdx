@@ -274,7 +274,7 @@ NOD_IMAGE_TAG="$(git rev-parse HEAD)" node deployment/self-host/check.mjs
 NOD_IMAGE_TAG="$(git rev-parse HEAD)" node deployment/kubernetes/check.mjs
 ```
 
-These commands assume a clean checkout and images matching the local Docker engine's architecture. The Compose check tests authentication, workspace and browser execution, and persistence. The Kubernetes check creates a separate kind cluster with temporary credentials, a database, and volumes. It checks startup, authentication, bot user isolation, command cancellation, binary file transfer, browser interaction, and restricted exec permissions. Both checks remove their test environments and call no model or connected account. The kind check uses its own kubeconfig and doesn't change your current cluster context.
+These commands assume a clean checkout and images matching the local Docker engine's architecture. The Compose check tests authentication, workspace and browser execution, and persistence. The Kubernetes check creates a separate kind cluster with temporary credentials, a database, and volumes. It checks startup, authentication, bot user isolation, command cancellation, recovery after a lost command connection, binary file transfer, browser interaction, and restricted exec permissions. Both checks remove their test environments and call no model or connected account. The kind check uses its own kubeconfig and doesn't change your current cluster context.
 
 The self-host bundle workflow runs both checks against the same images on AMD64 and ARM64 before packaging. The disposable kind cluster doesn't enforce your production network policies. Test those policies, connected CLI isolation, and an isolated backup restore in your deployment before updating production.
 
