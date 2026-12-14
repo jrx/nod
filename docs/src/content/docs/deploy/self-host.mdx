@@ -91,7 +91,7 @@ To configure a domain before the first start, run `sh setup.sh`, set `NOD_PUBLIC
    docker compose up -d --build --wait
    ```
 
-   The first build downloads dependencies and browser tools. Later starts reuse the images. Keep the terminal open until the command completes.
+   The first build downloads dependencies and browser tools. It also needs access to `codeload.github.com` for two speech source archives. Nod checks the size and SHA-256 hash of each archive. Later starts reuse the images. Keep the terminal open until the command completes.
 
 4. If the server is on another computer, first [open an SSH tunnel](#open-a-remote-server-without-a-domain). Then open `http://localhost:4310` on your computer. For a same-computer install, open that address directly. Copy `NOD_AUTH_TOKEN` from the server's `.env` into the access form. Finish onboarding to connect a model.
 
@@ -187,6 +187,8 @@ Open **Apps** and select **Connect**. For apps connected through Composio, Nod o
 
 The sign-in page and callback use Nod's normal address and port. The [SSH tunnel](#open-a-remote-server-without-a-domain) or [HTTPS proxy](#add-public-https) you use to open Nod also carries app sign-in. You don't need to forward another port. With HTTPS, set `NOD_PUBLIC_URL` to the exact address you open, such as `https://nod.example.com`.
 
+Managed app sign-in needs an HTTPS domain name with at least one dot, or HTTP on `localhost`, `127.0.0.1` or `[::1]`. An HTTPS IP address or a name such as `https://nod` can serve Nod, but the connection service cannot return to that address. If you have no domain, use the [SSH tunnel](#open-a-remote-server-without-a-domain) with the default `NOD_PUBLIC_URL`. [Apply the changes](/deploy/configuration/#apply-configuration-changes) and open Nod at the new address.
+
 After changing that address or restarting the server, start a fresh connection from **Apps**. Old sign-in pages cannot resume it. These steps also apply when your desktop app connects to the server. A desktop app running its own local assistant keeps its local sign-in flow.
 
 ## Connect Telegram or WhatsApp
@@ -250,9 +252,9 @@ Create a server-only ServiceAccount and bind that restricted Role to it with a R
 
 Set `command: ["sleep", "infinity"]` on the workspace container so it stays available for exec. Without this override, the image inherits `node` as its default command and exits when standard input closes.
 
-Use the matching upstream workspace and browser images. The workspace runtime needs root with only `SETUID`, `SETGID`, and `SETPCAP`. Each command drops to the workspace or connected CLI user, clears capabilities, and sets no-new-privileges. The browser runs as UID 1000. Neither runtime pod needs a service account token, privileged mode, a Docker socket, or a host mount.
+Use the matching upstream workspace and browser images. The workspace runtime needs root with only `SETUID`, `SETGID`, and `SETPCAP`. Each command drops to the workspace, connected CLI, or bot user, clears capabilities, and sets no-new-privileges. Each bot runs as its own user in group 1003, with its own folder and home in the task workspace. The browser runs as UID 1000. Neither runtime pod needs a service account token, privileged mode, a Docker socket, or a host mount.
 
-Mount the same persistent workspace directory at `/var/lib/nod/workspaces` in the server and `/workspace` in the workspace pod. Persist the server data, workspace home, connected CLI installation directory `/var/tmp`, and browser `/data`. Provide writable temporary directories and browser `/home/node`. Keep all three workloads on the same node when using ReadWriteOnce storage.
+Mount the same persistent workspace directory at `/var/lib/nod/workspaces` in the server and `/workspace` in the workspace pod. Give that directory owner UID 1000 and mode 755 so bot users can reach their folders. Persist the server data, workspace home, connected CLI installation directory `/var/tmp`, and browser `/data`. Provide writable temporary directories and browser `/home/node`. Keep all three workloads on the same node when using ReadWriteOnce storage.
 
 For a shared PostgreSQL server, set `DATABASE_URL` to a dedicated database owned by a non-superuser Nod role. Supply `NOD_AUTH_TOKEN` and `NOD_VAULT_KEY` through a server-only Secret. Deny network traffic by default, then permit DNS, public internet, and only the server's required private connections. Allow Kubernetes API access only from the server and trusted operational jobs.
 
@@ -272,7 +274,7 @@ NOD_IMAGE_TAG="$(git rev-parse HEAD)" node deployment/self-host/check.mjs
 NOD_IMAGE_TAG="$(git rev-parse HEAD)" node deployment/kubernetes/check.mjs
 ```
 
-These commands assume a clean checkout and images matching the local Docker engine's architecture. The Compose check tests authentication, workspace and browser execution, and persistence. The Kubernetes check creates a separate kind cluster with temporary credentials, a database, and volumes. It checks startup, authentication, command cancellation, binary file transfer, browser interaction, and restricted exec permissions. Both checks remove their test environments and call no model or connected account. The kind check uses its own kubeconfig and doesn't change your current cluster context.
+These commands assume a clean checkout and images matching the local Docker engine's architecture. The Compose check tests authentication, workspace and browser execution, and persistence. The Kubernetes check creates a separate kind cluster with temporary credentials, a database, and volumes. It checks startup, authentication, bot user isolation, command cancellation, binary file transfer, browser interaction, and restricted exec permissions. Both checks remove their test environments and call no model or connected account. The kind check uses its own kubeconfig and doesn't change your current cluster context.
 
 The self-host bundle workflow runs both checks against the same images on AMD64 and ARM64 before packaging. The disposable kind cluster doesn't enforce your production network policies. Test those policies, connected CLI isolation, and an isolated backup restore in your deployment before updating production.
 

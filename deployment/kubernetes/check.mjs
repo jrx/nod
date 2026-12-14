@@ -126,7 +126,7 @@ try {
       command: [
         'sh',
         '-ec',
-        'mkdir -p /data/server /data/workspaces /data/home /data/cli /data/browser; chown 1000:1000 /data/server /data/workspaces /data/home /data/browser; chmod 700 /data/server /data/workspaces /data/home /data/browser; chmod 1777 /data/cli',
+        'mkdir -p /data/server /data/workspaces /data/home /data/cli /data/browser; chown 1000:1000 /data/server /data/workspaces /data/home /data/browser; chmod 700 /data/server /data/home /data/browser; chmod 755 /data/workspaces; chmod 1777 /data/cli',
       ],
       volumeMounts: [mount('/data')],
     }),
@@ -293,6 +293,32 @@ try {
       await cancelled;
       await delay(4000);
       assert.equal((await session.exec('test ! -e escaped')).exitCode, 0);
+      const bot = { id: randomUUID(), uid: 100_007 };
+      const helper = workspace.open({
+        threadId: id,
+        workspacePath: `${root}/${id}`,
+        signal: AbortSignal.timeout(120_000),
+        bot,
+      });
+      let identity = '';
+      assert.equal(
+        (
+          await helper.exec(
+            `id -u; id -g; printf "%s\\n" "$HOME"; touch "$HOME/probe" team/${bot.id}.md && ! touch /workspace/${id}/owner-file 2>/dev/null`,
+            {
+              onData: (chunk) => {
+                identity += chunk;
+              },
+            },
+          )
+        ).exitCode,
+        0,
+      );
+      assert.equal(identity, `100007\n1003\n/workspace/${id}/bots/${bot.id}/.home\n`);
+      assert.equal((await helper.exec(`rm -rf bots/${bot.id}`)).exitCode, 0);
+      assert.equal((await session.exec(`test -e team/${bot.id}.md`)).exitCode, 0);
+      await workspace.retireBot(id, bot);
+      assert.equal((await session.exec(`test ! -e team/${bot.id}.md`)).exitCode, 0);
       for (const args of [
         ['get', 'secrets'],
         ['get', 'secret/server', '-o', 'name'],
@@ -356,7 +382,7 @@ try {
       assert.equal((await request('synthetic-invalid-token')).status, 401);
       assert.equal((await request(process.env.NOD_AUTH_TOKEN)).status, 200);
       console.log(
-        'PASS Kubernetes startup, authentication, workspace identity, binary files, cancellation, token isolation, restricted RBAC, and Chromium interaction.',
+        'PASS Kubernetes startup, authentication, workspace and bot identity, binary files, cancellation, token isolation, restricted RBAC, and Chromium interaction.',
       );
     } finally {
       await browser.dispose();
