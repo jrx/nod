@@ -126,7 +126,7 @@ try {
       command: [
         'sh',
         '-ec',
-        'mkdir -p /data/server /data/workspaces /data/home /data/cli /data/browser; chown 1000:1000 /data/server /data/workspaces /data/home /data/browser; chmod 700 /data/server /data/home /data/browser; chmod 755 /data/workspaces; chmod 1777 /data/cli',
+        'mkdir -p /data/server /data/workspaces /data/home /data/cli /data/browser; chown 1000:1000 /data/server /data/home /data/browser; chmod 700 /data/server /data/home /data/browser; chown 1000:1003 /data/workspaces; chmod 0710 /data/workspaces; chmod 1777 /data/cli',
       ],
       volumeMounts: [mount('/data')],
     }),
@@ -175,7 +175,6 @@ try {
         },
       },
       {
-        securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 },
         volumes: [
           { name: 'data', persistentVolumeClaim: { claimName: 'data' } },
           { name: 'tmp', emptyDir: {} },
@@ -337,6 +336,16 @@ try {
         0,
       );
       assert.equal(identity, `100007\n1003\n/workspace/${id}/bots/${bot.id}/.home\n`);
+      assert.notEqual(
+        (await helper.exec('ls -A /workspace')).exitCode,
+        0,
+        'bot listed workspace root',
+      );
+      assert.notEqual(
+        (await helper.exec(`touch /workspace/${bot.id}`)).exitCode,
+        0,
+        'bot wrote to workspace root',
+      );
       assert.equal((await helper.exec(`rm -rf bots/${bot.id}`)).exitCode, 0);
       assert.equal((await session.exec(`test -e team/${bot.id}.md`)).exitCode, 0);
       await workspace.retireBot(id, bot);

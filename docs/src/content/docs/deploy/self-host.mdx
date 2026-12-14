@@ -254,11 +254,17 @@ Set `command: ["sleep", "infinity"]` on the workspace container so it stays avai
 
 Use the matching upstream workspace and browser images. The workspace runtime needs root with only `SETUID`, `SETGID`, and `SETPCAP`. Each command drops to the workspace, connected CLI, or bot user, clears capabilities, and sets no-new-privileges. Each bot runs as its own user in group 1003, with its own folder and home in the task workspace. The browser runs as UID 1000. Neither runtime pod needs a service account token, privileged mode, a Docker socket, or a host mount.
 
-Mount the same persistent workspace directory at `/var/lib/nod/workspaces` in the server and `/workspace` in the workspace pod. Give that directory owner UID 1000 and mode 755 so bot users can reach their folders. Persist the server data, workspace home, connected CLI installation directory `/var/tmp`, and browser `/data`. Provide writable temporary directories and browser `/home/node`. Keep all three workloads on the same node when using ReadWriteOnce storage.
+Mount the same persistent workspace directory at `/var/lib/nod/workspaces` in the server and `/workspace` in the workspace pod. Set the workspace root alone to owner `1000:1003` (UID:GID) and mode `0710`. The server can create task directories. Bots can reach their own folders by path, but can't list or write to the workspace root.
+
+Keep the server data directory, workspace home, and browser `/data` private (`1000:1000`, mode `0700`). Avoid a pod-level `fsGroup` that rewrites ownership or permissions on the shared volume. Persist those directories and the connected CLI installation directory `/var/tmp`. Provide writable temporary directories and browser `/home/node`. Keep all three workloads on the same node when using ReadWriteOnce storage.
 
 For a shared PostgreSQL server, set `DATABASE_URL` to a dedicated database owned by a non-superuser Nod role. Supply `NOD_AUTH_TOKEN` and `NOD_VAULT_KEY` through a server-only Secret. Deny network traffic by default, then permit DNS, public internet, and only the server's required private connections. Allow Kubernetes API access only from the server and trusted operational jobs.
 
 Stop the server before stopping its runtime pods for a consistent backup. Save the database, persistent directories, and installation secrets together. Restore into an isolated environment without starting the assistant, then check application data before reconnecting accounts.
+
+:::caution[Preserve bot permissions on restore]
+Preserve numeric user and group IDs, including bot UIDs above 65535, and all permission bits. Verify that each task's `team` and `bots` directories retain the sticky bit so bots can't remove each other's entries.
+:::
 
 ### Update and validate
 
