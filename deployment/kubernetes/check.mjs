@@ -500,6 +500,17 @@ try {
       `await (${probe.toString()})();`,
     ),
   );
+  for (const name of ['nod-workspace-0', 'nod-browser-0']) {
+    const variables = await kube(['exec', name, '--container', 'runtime', '--', 'env']);
+    assert.match(variables, /^PATH=/m);
+    assert.doesNotMatch(
+      variables.replace(/=.*/g, ''),
+      /^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|DATABASE_URL)$/m,
+      `${name} received a server credential`,
+    );
+    for (const secret of [token, password, vault])
+      assert.ok(!variables.includes(secret), `${name} received a server secret`);
+  }
   const logs = await kube(['logs', 'nod-server']);
   for (const secret of [token, password, vault]) assert.ok(!logs.includes(secret));
 } finally {
