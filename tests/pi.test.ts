@@ -13272,6 +13272,97 @@ test('task and batch classification have a small request budget and never retrie
       });
 });
 
+test('Cortecs Kimi curator rejects reasoning-only and truncated decisions at its token limit', async (t) => {
+  const selected = await access('cortecs', 'kimi-k3.1-pro');
+  selected.effort = 'minimal';
+  for (const task of ['classify', 'attention', 'review'] as const)
+    for (const outcome of [
+      'reasoning only',
+      'partial JSON',
+      'complete JSON at length',
+      'stop',
+    ] as const)
+      await t.test(`${task}: ${outcome}`, async (t) => {
+        const limit = task === 'review' ? 8192 : 512;
+        const decision =
+          task === 'review'
+            ? { allowed: true, basis: 'Read the synthetic record.' }
+            : { task_type: 'research' };
+        const output = outcome === 'stop' ? 96 : limit;
+        const reasoning = outcome === 'reasoning only' ? output : output - 32;
+        let calls = 0;
+        let traces = 0;
+        const usage: Array<Partial<ProviderUsageEvent>> = [];
+        t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+          calls++;
+          assert.equal(String(input), 'https://api.cortecs.ai/v1/chat/completions');
+          assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-model-key');
+          assert.equal(init?.redirect, 'error');
+          const body = JSON.parse(String(init?.body));
+          assert.equal(body.model, 'kimi-k3.1-pro');
+          assert.equal(body.max_tokens, limit);
+          assert.equal(body.reasoning_effort, 'minimal');
+          assert.equal(body.messages.at(-1).content, '{"request":"Read the synthetic record."}');
+          assert.ok(!JSON.stringify(body).includes('fixture-model-key'));
+          return reply(
+            {
+              role: 'assistant',
+              reasoning_content: 'Check owner scope. '.repeat(Math.floor(reasoning / 4)),
+              content:
+                outcome === 'reasoning only'
+                  ? null
+                  : JSON.stringify(decision) +
+                    (outcome === 'partial JSON' ? '\n{"unfinished":' : ''),
+            },
+            outcome === 'stop' ? 'stop' : 'length',
+            {
+              prompt_tokens: 128,
+              completion_tokens: output,
+              total_tokens: 128 + output,
+              completion_tokens_details: { reasoning_tokens: reasoning },
+            },
+          );
+        });
+        const curator = createPiMemoryCurator({
+          provider: 'cortecs',
+          configured: () => true,
+          resolve: async () => selected,
+          traces: { active: () => true, record: () => traces++ },
+        });
+        const run = () =>
+          curator.curate(
+            {
+              task,
+              instructions:
+                'Decide whether the owner requested this action. Return one JSON object.',
+              input: { request: 'Read the synthetic record.' },
+            },
+            undefined,
+            (event) => usage.push(event),
+          );
+        if (outcome === 'stop') assert.deepEqual(await run(), decision);
+        else
+          await assert.rejects(run(), (error: Error) => {
+            assert.match(
+              error.message,
+              task === 'review' ? /action review model/ : /classification model/,
+            );
+            assert.ok(error.message.includes(`Task: ${task}.`));
+            assert.ok(error.message.includes('cortecs/kimi-k3.1-pro'));
+            assert.match(error.message, /reply stopped at the token limit/);
+            assert.doesNotMatch(error.message, /JSON|fixture-model-key|Check owner scope/);
+            return true;
+          });
+        assert.equal(calls, 1);
+        assert.equal(usage.length, 1);
+        assert.equal(usage[0].provider, 'cortecs');
+        assert.equal(usage[0].model, 'kimi-k3.1-pro');
+        assert.equal(usage[0].outputTokens, output);
+        assert.equal(usage[0].inputTokens, 128);
+        assert.equal(traces, 0);
+      });
+});
+
 test('turn-bound reviews and memory writes can finish slowly and still stop before completion', async (t) => {
   const clock = t.mock.timers;
   t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => {
@@ -15613,14 +15704,33 @@ async function access(
   id: string,
   method: 'api_key' | 'subscription' = 'api_key',
 ): Promise<ModelAccess> {
+  const credential = { type: 'api_key' as const, key: 'fixture-model-key' };
   const backend = createPiModelBackend({
-    fetch: async () => {
+    fetch: async (input, init) => {
+      if (provider === 'cortecs') {
+        assert.equal(String(input), 'https://api.cortecs.ai/v1/models?currency=USD');
+        assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${credential.key}`);
+        assert.equal(init?.redirect, 'error');
+        return Response.json({
+          data: [
+            {
+              id: 'kimi-k3.1-pro',
+              context_size: 1_048_576,
+              max_output_tokens: 500_000,
+              input_modalities: ['text', 'image'],
+              output_modalities: ['text'],
+              supported_features: ['tools', 'reasoning'],
+              pricing: { currency: 'USD', input_token: 0.6, output_token: 2.5 },
+            },
+          ],
+        });
+      }
       throw new Error('Network access is disabled.');
     },
   });
-  const definition = (await backend.catalog(provider, method)).find(
-    ({ choice }) => choice.id === id,
-  );
+  const definition = (
+    await backend.catalog(provider, method, provider === 'cortecs' ? credential : undefined)
+  ).find(({ choice }) => choice.id === id);
   assert.ok(definition);
   return {
     provider,
@@ -15634,14 +15744,24 @@ async function access(
   };
 }
 
-function reply(content: Record<string, unknown>, finish = 'stop') {
+function reply(
+  content: Record<string, unknown>,
+  finish = 'stop',
+  usage = {
+    prompt_tokens: 10,
+    completion_tokens: 4,
+    total_tokens: 14,
+    completion_tokens_details: { reasoning_tokens: 0 },
+  },
+) {
+  const id = `fixture-${randomUUID()}`;
   const chunk = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
   return new Response(
-    chunk({ id: 'fixture-reply', choices: [{ index: 0, delta: content }] }) +
+    chunk({ id, choices: [{ index: 0, delta: content }] }) +
       chunk({
-        id: 'fixture-reply',
+        id,
         choices: [{ index: 0, delta: {}, finish_reason: finish }],
-        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        usage,
       }) +
       'data: [DONE]\n\n',
     { headers: { 'content-type': 'text/event-stream' } },
@@ -15671,6 +15791,88 @@ test('model requests reach the provider and retain transport causes', async (t) 
     assert.match(oversized.errorMessage ?? '', /ECONNRESET/);
     assert.equal(requestFacts(oversized)!.requestPhase, 'request');
   }
+  await t.test(
+    'Cortecs Kimi caps output and leaves context-window rejection to the provider',
+    async (t) => {
+      const { runtime, model, requestFacts } = await createPiModelRuntime(
+        await access('cortecs', 'kimi-k3.1-pro'),
+      );
+      const requests: Array<{ max_tokens: number; input: number }> = [];
+      const disconnected = calls;
+      for (const tokens of [
+        model.contextWindow - model.maxTokens - 4096,
+        model.contextWindow - Math.floor(model.maxTokens / 2),
+        model.contextWindow + 4096,
+      ]) {
+        const before = requests.length;
+        const result = await runtime.completeSimple(
+          model,
+          {
+            systemPrompt: 'Inspect the synthetic records.',
+            messages: [
+              {
+                role: 'user',
+                content: 'Synthetic record. '.repeat(tokens).slice(0, tokens * 3),
+                timestamp: 1,
+              },
+            ],
+          },
+          {
+            maxTokens: 500_000,
+            reasoning: 'minimal',
+            fetch: async (input, init) => {
+              assert.equal(String(input), 'https://api.cortecs.ai/v1/chat/completions');
+              assert.equal(
+                new Headers(init?.headers).get('authorization'),
+                'Bearer fixture-model-key',
+              );
+              assert.equal(init?.redirect, 'error');
+              const body = JSON.parse(String(init?.body));
+              assert.equal(body.model, 'kimi-k3.1-pro');
+              assert.equal(body.reasoning_effort, 'minimal');
+              assert.equal(body.max_tokens, 32_768);
+              assert.equal(body.max_tokens, model.maxTokens);
+              const inputTokens = Math.ceil(Buffer.byteLength(JSON.stringify(body.messages)) / 3);
+              requests.push({ max_tokens: body.max_tokens, input: inputTokens });
+              if (inputTokens + body.max_tokens > model.contextWindow)
+                return Response.json(
+                  { error: { message: 'Context length exceeded: Synthetic Cortecs request.' } },
+                  { status: 400 },
+                );
+              return reply(
+                { role: 'assistant', content: 'The synthetic records are consistent.' },
+                'stop',
+                {
+                  prompt_tokens: inputTokens,
+                  completion_tokens: 12,
+                  total_tokens: inputTokens + 12,
+                  completion_tokens_details: { reasoning_tokens: 0 },
+                },
+              );
+            },
+          },
+        );
+        assert.equal(requests.length, before + 1);
+        if (tokens + model.maxTokens > model.contextWindow) {
+          assert.equal(result.stopReason, 'error');
+          assert.match(
+            result.errorMessage ?? '',
+            /Context length exceeded: Synthetic Cortecs request/,
+          );
+          assert.match(result.errorMessage ?? '', /400/);
+          assert.equal(requestFacts(result)!.requestPhase, 'response');
+        } else {
+          assert.equal(result.stopReason, 'stop', result.errorMessage);
+          assert.ok(
+            JSON.stringify(result.content).includes('The synthetic records are consistent.'),
+          );
+        }
+      }
+      assert.equal(requests.length, 3);
+      assert.equal(calls, disconnected);
+      t.diagnostic(JSON.stringify(requests));
+    },
+  );
   for (const [index, provider] of (['compatible', 'openrouter'] as const).entries()) {
     const { runtime, model } = await createPiModelRuntime(
       smallContextAccess(provider, 'fixture-disconnect', 131072),
