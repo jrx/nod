@@ -1,8 +1,7 @@
 import type { ReactNode, Ref } from 'react';
-import { Bug } from '../../components/icons';
+import { BugIcon } from '../../ui/icons';
 import { onboardingSteps, type OnboardingStep } from '../../../shared/onboarding';
-import { NodGlyph } from '../../components/motion';
-import { Button } from '../../components/ui';
+import { Button } from '../../ui/button';
 
 const stepNames: Record<OnboardingStep, string> = {
   welcome: 'Welcome to Nod',
@@ -33,11 +32,11 @@ export function OnboardingFrame({
   const progressSteps = steps.filter((item) => item !== 'welcome');
   const index = progressSteps.findIndex((item) => item === step);
   return (
-    <div className="ob" data-step={step}>
+    <div className="ob" data-step={step} data-size="lg">
       {!welcome && (
         <header className="ob-header">
           <div className="ob-brand">
-            <NodGlyph mode="still" />
+            <img src="/favicon.png" alt="" width={32} height={32} />
             <span>Nod</span>
           </div>
           <div
@@ -57,12 +56,11 @@ export function OnboardingFrame({
               <Button
                 id="feedback-launcher"
                 variant="ghost"
-                size="sm"
                 className="ob-feedback"
                 onClick={onFeedback}
                 aria-label="Report bug"
               >
-                <Bug size={16} aria-hidden="true" />
+                <BugIcon aria-hidden="true" />
                 <span className="ob-header-label">Report bug</span>
               </Button>
             )}

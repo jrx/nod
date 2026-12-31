@@ -1,54 +1,30 @@
 .message-presentation {
   --presentation-actions-inset: 0px;
-  --border: var(--chat-card-border);
+  --border: var(--border-light);
   position: relative;
   container-type: inline-size;
   width: 100%;
   margin: 14px 0 6px;
+  padding: 1px;
   overflow: hidden;
-  border: 1px solid var(--border);
   border-radius: var(--chat-radius);
-  color: var(--foreground);
-  background: var(--surface);
-  font-size: var(--text-body);
+  box-shadow: var(--edge), var(--shadow-card);
+  color: var(--color-text);
+  background: var(--surface-raised);
+  font-size: var(--font-size-chat);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .message-presentation:has(> .presentation-expand) {
   --presentation-actions-inset: 40px;
 }
-.chat-page .message .message-row > .message-bubble:has(.message-presentation) {
-  width: min(calc(100% - var(--message-action-space)), 680px);
-  max-width: calc(100% - var(--message-action-space));
-}
-.chat-page .message .message-bubble > .message-body:has(.message-presentation) {
-  width: 100%;
-}
-.chat-page .message .message-bubble > .message-body:has(> .message-presentation) {
-  padding: 0;
-  border-color: transparent;
-  border-radius: 0;
-  background: transparent;
-}
-.chat-page .message .message-bubble > .message-body:has(> .message-presentation) > .message-text {
-  width: fit-content;
-  max-width: 100%;
-  padding: 8px 16px;
-  border-radius: var(--chat-radius);
-  background: var(--message-background);
-}
-@media (max-width: 640px) {
-  .chat-page .message .message-bubble > .message-body:has(> .message-presentation) > .message-text {
-    padding: 10px 12px;
-  }
-}
-.chat-page .message .message-bubble > .message-body > .message-text + .message-presentation {
+.message-body > .message-text + .message-presentation {
   margin-top: 8px;
 }
-.chat-page .message-body > .message-presentation:first-child {
+.message-body > .message-presentation:first-child {
   margin-top: 0;
 }
-.chat-page .message-body > .message-presentation:last-child {
+.message-body > .message-presentation:last-child {
   margin-bottom: 0;
 }
 .presentation-expand.button {
@@ -56,25 +32,39 @@
   top: 8px;
   right: 8px;
   z-index: 2;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-full);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--edge), var(--shadow-card);
   transition: opacity 120ms var(--ease-enter);
+}
+@media (forced-colors: active) {
+  .presentation-expand.button {
+    border: 1px solid;
+  }
+}
+.presentation-expand.button:hover:not(:disabled) {
+  background: linear-gradient(var(--fill-hover) 0 0) var(--surface-raised);
 }
 .presentation-flights,
 .presentation-booking {
+  padding: 0;
+  overflow: visible;
   border: 0;
   border-radius: 0;
+  box-shadow: none;
   background: transparent;
 }
 .presentation-flights .flight-actions > .presentation-expand {
   top: 2px;
   right: 12px;
 }
-.presentation-flights .flight-airline-symbol > .presentation-expand,
+.presentation-flights .flight-journey > .presentation-expand {
+  top: 1px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
 .presentation-booking .booking-symbol > .presentation-expand {
   top: 50%;
   left: 50%;
@@ -90,11 +80,6 @@
   position: static;
   flex: 0 0 auto;
 }
-.artifact-stage.is-presentation {
-  display: block;
-  overflow: auto;
-  padding: 24px;
-}
 .artifact-stage.is-presentation .message-presentation {
   max-width: 1100px;
   margin: 0 auto;
@@ -103,8 +88,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--link);
-  text-decoration: none;
 }
 .message-presentation a svg {
   flex: 0 0 auto;
@@ -112,8 +95,8 @@
 .presentation-sources {
   border-top: 1px solid var(--border);
   padding: 4px 16px;
-  color: var(--muted-foreground);
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
 }
 .presentation-sources summary {
   display: flex;
@@ -168,7 +151,7 @@
   align-items: center;
   border-radius: var(--radius-full);
   padding: 3px 7px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: 550;
   background: var(--accent-soft);
   color: var(--accent);
@@ -176,8 +159,8 @@
 .presentation-footnote,
 .presentation-empty,
 .presentation-unavailable {
-  color: var(--muted-foreground);
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
   line-height: 1.5;
 }
 .presentation-empty {
@@ -189,7 +172,7 @@
   padding: 0;
   width: 100%;
   border: 0;
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
   cursor: zoom-in;
 }
 .presentation-image-button img {
@@ -201,7 +184,7 @@
 .diagram-scroll {
   min-width: 0;
   overflow: hidden;
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
   border-bottom: 1px solid var(--border);
 }
 .diagram-fit {
@@ -216,11 +199,11 @@
 .diagram-canvas svg {
   position: absolute;
   inset: 0;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .diagram-canvas svg > path {
   fill: none;
-  stroke: var(--muted-foreground);
+  stroke: var(--color-text-tertiary);
   stroke-width: 1.5;
   opacity: 0.5;
 }
@@ -241,10 +224,10 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
-  color: var(--foreground);
-  background: var(--surface);
+  color: var(--color-text);
+  background: var(--surface-raised);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.4;
 }
 .diagram-node[aria-pressed='true'] {
@@ -261,8 +244,8 @@
 }
 .diagram-node > small {
   -webkit-line-clamp: 2;
-  color: var(--muted-foreground);
-  font-size: 11px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
   line-height: 1.3;
 }
 .diagram-node:has(> small) > span {
@@ -282,9 +265,9 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   border-radius: 6px;
-  color: var(--muted-foreground);
-  background: var(--surface-subtle);
-  font-size: 11px;
+  color: var(--color-text-tertiary);
+  background: var(--color-bg-subtle);
+  font-size: var(--font-size-caption);
   line-height: 1.4;
   text-align: center;
   transform: translate(-50%, -50%);
@@ -298,8 +281,8 @@
 }
 .diagram-detail p {
   margin: 5px 0 0;
-  font-size: 13px;
-  color: var(--muted-foreground);
+  font-size: var(--font-size-body);
+  color: var(--color-text-tertiary);
 }
 .diagram-detail ul {
   display: flex;
@@ -314,11 +297,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 .diagram-detail li span {
   flex-basis: 100%;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 @media (hover: hover) and (pointer: fine) {
   :is(.presentation-flights, .presentation-booking) .presentation-expand.button {
@@ -340,11 +323,8 @@
     pointer-events: auto;
   }
   .presentation-sources summary:hover {
-    color: var(--foreground);
-    background: var(--control);
-  }
-  .message-presentation a:hover {
-    text-decoration: underline;
+    color: var(--color-text);
+    background: var(--fill-hover);
   }
   .diagram-node:hover {
     border-color: var(--accent);
@@ -376,7 +356,56 @@
 .message-presentation.presentation-apps {
   max-width: 640px;
   margin: 8px 0 0;
+  padding: 0;
   overflow: visible;
   border: 0;
+  box-shadow: none;
   background: none;
+}
+.pass-body {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--chat-radius);
+  background: var(--surface-raised);
+  white-space: pre-wrap;
+}
+.message-schedule-button.pass-button {
+  padding-left: 4px;
+  text-decoration: none;
+}
+.pass-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pass-button:disabled:hover {
+    background: var(--accent-soft);
+  }
+}
+.pass-button.pass-sent,
+.message-presentation a.pass-button {
+  color: var(--accent);
+  text-decoration: none;
+}
+.pass-button .av {
+  flex: none;
+}
+.presentation-pass .notice {
+  margin-top: 8px;
+}
+.pass-gone {
+  margin: 12px 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-body);
+}
+.message-presentation.presentation-pass {
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+.presentation-pass .message-schedule {
+  margin-top: 8px;
 }

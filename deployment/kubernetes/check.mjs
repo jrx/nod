@@ -70,6 +70,7 @@ try {
   ]);
   await command('kind', ['load', 'docker-image', '--name', name, ...images]);
   await kube(['create', 'namespace', 'nod']);
+  await kube(['wait', '--for=create', 'serviceaccount/default', '--timeout=60s']);
   const resources = [
     resource('v1', 'PersistentVolumeClaim', 'data', {
       spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: '2Gi' } } },
@@ -175,6 +176,8 @@ try {
         },
       },
       {
+        restartPolicy: 'Always',
+        shareProcessNamespace: true,
         volumes: [
           { name: 'data', persistentVolumeClaim: { claimName: 'data' } },
           { name: 'tmp', emptyDir: {} },
@@ -305,16 +308,19 @@ try {
         /Its processes are confirmed stopped and its result is unknown\. The workspace is available\./,
       );
       await interruptedStarted;
-      for (const pid of await readdir('/proc')) {
-        if (!/^\d+$/.test(pid)) continue;
-        const args = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0');
-        if (args[0] === 'kubectl' && args.includes('nod-workspace-0'))
-          process.kill(Number(pid), 'SIGKILL');
-      }
+      for (const until = Date.now() + 1500; Date.now() < until; await delay(20))
+        for (const pid of await readdir('/proc')) {
+          if (!/^\d+$/.test(pid)) continue;
+          const args = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0');
+          if (args[0] === 'kubectl' && args.includes('nod-workspace-0'))
+            try {
+              process.kill(Number(pid), 'SIGKILL');
+            } catch {}
+        }
       await interrupted;
       await delay(6000);
       assert.equal((await session.exec('test ! -e interrupted')).exitCode, 0);
-      const bot = { id: randomUUID(), uid: 100_007 };
+      const bot = { id: randomUUID(), uid: 60_000 };
       const helper = workspace.open({
         threadId: id,
         workspacePath: `${root}/${id}`,
@@ -325,7 +331,7 @@ try {
       assert.equal(
         (
           await helper.exec(
-            `id -u; id -g; printf "%s\\n" "$HOME"; touch "$HOME/probe" team/${bot.id}.md && ! touch /workspace/${id}/owner-file 2>/dev/null`,
+            `id -u; id -un; id -g; printf "%s\\n" "$HOME"; touch "$HOME/probe" team/${bot.id}.md && ! touch /workspace/${id}/owner-file 2>/dev/null`,
             {
               onData: (chunk) => {
                 identity += chunk;
@@ -335,7 +341,7 @@ try {
         ).exitCode,
         0,
       );
-      assert.equal(identity, `100007\n1003\n/workspace/${id}/bots/${bot.id}/.home\n`);
+      assert.equal(identity, `60000\nbot-60000\n1003\n/workspace/${id}/bots/${bot.id}/.home\n`);
       assert.notEqual(
         (await helper.exec('ls -A /workspace')).exitCode,
         0,
@@ -346,6 +352,33 @@ try {
         0,
         'bot wrote to workspace root',
       );
+      const expired = `${'a'.repeat(64)}.txt`;
+      const recent = `${'b'.repeat(64)}.txt`;
+      for (const [owner, folder] of [
+        [session, `/workspace/${id}`],
+        [helper, helper.path],
+      ])
+        assert.equal(
+          (
+            await owner.exec(
+              `mkdir -p ${folder}/.nod/outputs && cd ${folder}/.nod/outputs && touch ${recent} && touch -d '2 days ago' ${expired}`,
+            )
+          ).exitCode,
+          0,
+        );
+      assert.equal(await workspace.pruneToolOutputs(86_400_000), 2);
+      for (const [owner, folder] of [
+        [session, `/workspace/${id}`],
+        [helper, helper.path],
+      ])
+        assert.equal(
+          (
+            await owner.exec(
+              `cd ${folder}/.nod/outputs && test ! -e ${expired} && test -e ${recent}`,
+            )
+          ).exitCode,
+          0,
+        );
       assert.equal((await helper.exec(`rm -rf bots/${bot.id}`)).exitCode, 0);
       assert.equal((await session.exec(`test -e team/${bot.id}.md`)).exitCode, 0);
       await workspace.retireBot(id, bot);
@@ -394,6 +427,40 @@ try {
           assert.equal(review.status.allowed, name !== 'nod-server', `${verb} pods/${name}/exec`);
         }
       }
+      const restarted = () =>
+        execFileSync(
+          'kubectl',
+          [
+            '-n',
+            'nod',
+            'get',
+            'pod/nod-browser-0',
+            '-o',
+            'jsonpath={.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].ready}',
+          ],
+          { encoding: 'utf8' },
+        );
+      assert.equal(restarted(), '0 true');
+      try {
+        execFileSync(
+          'kubectl',
+          [
+            '-n',
+            'nod',
+            'exec',
+            '-i',
+            'nod-browser-0',
+            '--container',
+            'runtime',
+            '--',
+            'node',
+            '/app/bridge.mjs',
+          ],
+          { input: '{"type":"restart"}\n', stdio: 'pipe', timeout: 30_000 },
+        );
+      } catch {}
+      for (const until = Date.now() + 60_000; restarted() !== '1 true'; await delay(500))
+        assert.ok(Date.now() < until, `browser worker did not restart: ${restarted()}`);
       const page = await browser.act(id, { action: 'open', url: 'https://example.com/' });
       assert.equal(new URL(page.url).hostname, 'example.com');
       assert.match(page.text, /This domain is for use in documentation examples/);
@@ -413,7 +480,7 @@ try {
       assert.equal((await request('synthetic-invalid-token')).status, 401);
       assert.equal((await request(process.env.NOD_AUTH_TOKEN)).status, 200);
       console.log(
-        'PASS Kubernetes startup, authentication, workspace and bot identity, binary files, cancellation, interrupted command recovery, token isolation, restricted RBAC, and Chromium interaction.',
+        'PASS Kubernetes startup, authentication, workspace and bot identity, binary files, cancellation, interrupted command recovery, tool output cleanup, token isolation, restricted RBAC, browser worker restart, and Chromium interaction.',
       );
     } finally {
       await browser.dispose();

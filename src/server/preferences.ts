@@ -78,6 +78,16 @@ function canonicalLocale(value: string) {
 }
 const columns =
   'speech_voice AS "speechVoice",speech_reply AS "speechReply",notification_rule AS "notificationRule",rules,time_zone AS "timeZone",locale,hour_cycle AS "hourCycle",quiet_hours_enabled AS "quietHoursEnabled",quiet_start AS "quietStart",quiet_end AS "quietEnd",proactive_paused AS "proactivePaused",local_files_enabled AS "localFilesEnabled"';
+export const createTimeZoneFunction = `CREATE OR REPLACE FUNCTION nod_time_zone(zone text) RETURNS text
+  LANGUAGE plpgsql STABLE STRICT AS $$
+  BEGIN
+    PERFORM now() AT TIME ZONE zone;
+    RETURN zone;
+  EXCEPTION WHEN invalid_parameter_value THEN
+    RETURN 'UTC';
+  END $$;`;
+export const ownerTimeZoneSql = `COALESCE((SELECT nod_time_zone(time_zone) FROM preferences WHERE owner_id=$1),'UTC')`;
+
 export function ianaTimeZone(value: string) {
   try {
     new Intl.DateTimeFormat('en', { timeZone: value });
@@ -98,9 +108,7 @@ export function validatePreferences(raw: unknown) {
   return patch;
 }
 export function createPreferencesStore(pool: Pool, ownerId: string, analytics?: CaptureAnalytics) {
-  const validate = validatePreferences;
   return {
-    validate,
     async get(connection: Pick<Pool, 'query'> = pool): Promise<Preferences> {
       const result = await connection.query(
         `SELECT ${columns} FROM preferences WHERE owner_id=$1`,
@@ -118,7 +126,7 @@ export function createPreferencesStore(pool: Pool, ownerId: string, analytics?: 
       } = {},
     ): Promise<Preferences> {
       const { expectedRules, expectedNotificationRule, client: shared } = options;
-      const patch = validate(raw);
+      const patch = validatePreferences(raw);
       const capture = snapshotAnalytics(analytics);
       const save = async (connection: Pick<Pool, 'query'>) => {
         const result = await connection.query(

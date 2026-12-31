@@ -31,11 +31,7 @@ function safeTraceIds(ids?: TraceIds): TraceIds | undefined {
 }
 
 export interface AnalyticsDelivery {
-  uuid?: string;
-  timestamp?: Date;
-  appVersion?: string;
   consentRevision?: string;
-  runId?: string;
 }
 export type CaptureAnalytics = {
   (event: AnalyticsEvent, delivery?: AnalyticsDelivery): void;
@@ -113,26 +109,68 @@ export function analyticsModel(provider: string, model?: string) {
   };
 }
 
+const sessionGap = 30 * 60_000;
+
+export const turnAnalyticsSession = (turn: { session_id: string; proactive?: boolean | null }) =>
+  turn.proactive ? undefined : turn.session_id;
 const workspaceTools = new Set(['read', 'bash', 'edit', 'write', 'find', 'ls', 'grep']);
 const webTools = new Set(['web_search', 'fetch_content', 'get_search_content', 'code_search']);
 
-export function toolUsed(event: Extract<RuntimeObservation, { type: 'tool_end' }>): AnalyticsEvent {
-  return {
-    event: 'tool_used',
-    properties: {
-      tool: workspaceTools.has(event.name)
-        ? 'workspace'
-        : webTools.has(event.name)
-          ? 'web'
-          : (analyticsTool.safeParse(event.name).data ?? 'other'),
-      outcome: event.status,
-      ...(event.failure ? { failure_reason: event.failure } : {}),
-      duration_ms: Number.isFinite(event.durationMs)
-        ? Math.max(0, Math.round(event.durationMs))
-        : 0,
-      subagent: Boolean(event.execution?.parentRunId),
+export function toolEvents(
+  event: Extract<RuntimeObservation, { type: 'tool_end' }>,
+): AnalyticsEvent[] {
+  const tool = workspaceTools.has(event.name)
+    ? 'workspace'
+    : webTools.has(event.name)
+      ? 'web'
+      : (analyticsTool.safeParse(event.name).data ?? 'other');
+  const duration = Number.isFinite(event.durationMs)
+    ? Math.max(0, Math.round(event.durationMs))
+    : 0;
+  const subagent = Boolean(event.execution?.parentRunId);
+  return [
+    {
+      event: 'tool_used',
+      properties: {
+        tool,
+        outcome: event.status,
+        ...(event.failure ? { failure_reason: event.failure } : {}),
+        duration_ms: duration,
+        subagent,
+      },
     },
-  };
+    {
+      event: '$ai_span',
+      properties: {
+        $ai_span_name: tool,
+        $ai_latency: duration / 1000,
+        $ai_is_error: event.status === 'failed',
+        outcome: event.status,
+        subagent,
+      },
+    },
+  ];
+}
+
+export function turnEvents(
+  properties: Extract<AnalyticsEvent, { event: 'turn_completed' }>['properties'],
+): AnalyticsEvent[] {
+  const { source, outcome, result, duration_ms, waiting_reason, failure_reason } = properties;
+  return [
+    { event: 'turn_completed', properties },
+    {
+      event: '$ai_trace',
+      properties: {
+        $ai_span_name: source,
+        $ai_latency: duration_ms / 1000,
+        $ai_is_error: outcome === 'failed',
+        outcome,
+        ...(result ? { result } : {}),
+        ...(waiting_reason ? { waiting_reason } : {}),
+        ...(failure_reason ? { failure_reason } : {}),
+      },
+    },
+  ];
 }
 
 export async function createAnalytics(options: {
@@ -157,6 +195,7 @@ export async function createAnalytics(options: {
     id: string;
     consent: ReturnType<typeof consent>;
     traceIds?: TraceIds;
+    session?: { id: string; last: number };
     model?: ReturnType<typeof analyticsModel>;
     work?: { work_type: 'immediate' | 'scheduled' | 'background'; owner_requested: boolean };
   }>();
@@ -165,8 +204,23 @@ export async function createAnalytics(options: {
     activity: z.infer<typeof systemActivity>;
     consent: ReturnType<typeof consent>;
     traceIds?: TraceIds;
+    trace: string;
   }>();
+  const sessions = new Map<string, { id: string; last: number; version: number }>();
   let closed = false;
+  function analyticsSession(owner: string, session: string) {
+    const now = Date.now();
+    for (const [key, value] of sessions) if (now - value.last > sessionGap) sessions.delete(key);
+    const key = JSON.stringify([owner, session]);
+    const { version } = state(owner);
+    let current = sessions.get(key);
+    if (!current || current.version !== version) {
+      current = { id: randomUUID(), last: now, version };
+      sessions.set(key, current);
+    }
+    current.last = now;
+    return current;
+  }
   function state(owner: string) {
     let value = states.get(owner);
     if (!value) {
@@ -211,9 +265,7 @@ export async function createAnalytics(options: {
         context.consent.version !== current.version)
     )
       return;
-    const runId = independent ? undefined : (delivery.runId ?? run?.id);
-    if (runId !== undefined && !z.uuid().safeParse(runId).success) return;
-    if (run && delivery.runId !== undefined && delivery.runId !== run.id) return;
+    const runId = independent ? undefined : run?.id;
     if (delivery.consentRevision !== undefined && delivery.consentRevision !== current.revision)
       return;
     const parsed = analyticsEvent.safeParse(event);
@@ -240,12 +292,19 @@ export async function createAnalytics(options: {
         data.properties = { ...properties, ...run.model };
       }
     }
-    const version = analyticsVersion.safeParse(delivery.appVersion ?? appVersion).data;
+    const kind = parsed.data.event;
+    const generation = kind === '$ai_generation';
+    const child = generation || kind === '$ai_span';
+    if ((kind === '$ai_span' || kind === '$ai_trace') && !runId) return;
+    const traced = child || kind === '$ai_trace';
+    const trace = traced ? (runId ?? system?.trace ?? randomUUID()) : undefined;
+    if (traced && run?.session) run.session.last = Date.now();
+    const session = run ? run.session?.id : runId ? undefined : null;
+    const mirror =
+      kind === 'model_used' ? '$ai_generation' : kind === 'tool_used' && runId ? '$ai_span' : null;
     try {
       options.provider?.capture(
         {
-          ...(delivery.uuid ? { uuid: delivery.uuid } : {}),
-          ...(delivery.timestamp ? { timestamp: delivery.timestamp } : {}),
           ...(current.revision !== undefined ? { consentRevision: current.revision } : {}),
           distinctId: config.distinctId,
           event: parsed.data.event,
@@ -253,7 +312,7 @@ export async function createAnalytics(options: {
             analytics_schema: posthogConfig.schemaVersion,
             environment: options.environment,
             capture_source: 'server',
-            ...(version ? { app_version: version } : {}),
+            ...(appVersion ? { app_version: appVersion } : {}),
             ...(runId ? { run_id: runId } : {}),
             ...(context?.traceIds ?? {}),
             ...(run?.work ??
@@ -263,10 +322,14 @@ export async function createAnalytics(options: {
                     owner_requested: false,
                     system_activity: system.activity,
                   }
-                : parsed.data.event === 'model_used'
+                : parsed.data.event === 'model_used' || generation
                   ? { work_type: 'unclassified', owner_requested: false }
                   : {})),
             ...('properties' in parsed.data ? parsed.data.properties : {}),
+            ...(mirror ? { mirrored_as: mirror } : {}),
+            ...(traced ? { $ai_trace_id: trace } : {}),
+            ...(traced && session !== undefined ? { $ai_session_id: session } : {}),
+            ...(child ? { $ai_span_id: randomUUID(), $ai_parent_id: trace } : {}),
           },
         },
         current.signal,
@@ -369,9 +432,19 @@ export async function createAnalytics(options: {
     setOnboardingProfileProperties,
     setUpdatesEmail,
     setTeamBotsNotifyRequested,
-    withRun<T>(owner: string, operation: () => T, traceIds?: TraceIds): T {
+    withRun<T>(
+      owner: string,
+      operation: () => T,
+      context?: { session?: string; traceIds?: TraceIds },
+    ): T {
       return runs.run(
-        { owner, id: randomUUID(), consent: consent(owner), traceIds: safeTraceIds(traceIds) },
+        {
+          owner,
+          id: randomUUID(),
+          consent: consent(owner),
+          traceIds: safeTraceIds(context?.traceIds),
+          ...(context?.session ? { session: analyticsSession(owner, context.session) } : {}),
+        },
         operation,
       );
     },
@@ -384,7 +457,13 @@ export async function createAnalytics(options: {
       if (runs.getStore() || systems.getStore() || !parsed.success) return operation();
       const run = (ids?: TraceIds) =>
         systems.run(
-          { owner, activity: parsed.data, consent: consent(owner), traceIds: safeTraceIds(ids) },
+          {
+            owner,
+            activity: parsed.data,
+            consent: consent(owner),
+            traceIds: safeTraceIds(ids),
+            trace: randomUUID(),
+          },
           operation,
         );
       return options.withTraceContext ? options.withTraceContext(run) : run();
@@ -392,9 +471,6 @@ export async function createAnalytics(options: {
     currentRun(owner: string) {
       const run = runs.getStore();
       return run?.owner === owner ? run : undefined;
-    },
-    async permitted(owner: string) {
-      return consent(owner).enabled;
     },
     capture,
     subscribe(owner: string, listener: (enabled: boolean) => void) {

@@ -3,16 +3,19 @@ import type { Computer, ConnectedCli, Workspace } from '../../ports/computer.ts'
 import { threadIdentity } from '../../ports/thread-identity.ts';
 import { createBridgeComputer } from '../container-browser/client.ts';
 import { browserNamespace } from '../container-browser/index.ts';
-import { createCommandWorkspace, type CommandInput } from '../docker/index.ts';
+import { createCommandWorkspace, retryStop, type CommandInput } from '../docker/index.ts';
 import {
   botAccount,
   botEnvironment,
   botGroup,
   connectedUser,
+  pruneWorkspaceToolOutputs,
   retireWorkspaceBot,
   runUserCommand,
+  unmappedBotUser,
   workspaceCommandProgram,
   type BotAccount,
+  type WorkspaceMaintenanceLauncher,
 } from '../docker/command.ts';
 import { serviceEnvironment } from '../process.ts';
 
@@ -37,11 +40,13 @@ function exec(namespace: string, pod: string, args: string[]) {
 export function createKubernetesWorkspace(options: {
   namespace: string;
   workspaceRoot: string;
+  replaceBotUser?(bot: BotAccount): Promise<number>;
 }): Workspace {
-  const launch = (id: string, cli?: ConnectedCli, owner?: BotAccount) => {
+  const launch = (id?: string, cli?: ConnectedCli, owner?: BotAccount) => {
     const bot = !cli && owner ? botAccount(owner) : undefined;
+    if (bot && !id) throw new Error('A bot command needs its task.');
     const environment = bot
-      ? botEnvironment(`/workspace/${threadIdentity(id)}/bots/${bot.id}/.home`)
+      ? botEnvironment(`/workspace/${threadIdentity(id!)}/bots/${bot.id}/.home`)
       : [
           'HOME=/home/node',
           'PATH=/opt/nod-artifacts/bin:/home/node/.local/bin:/usr/local/bin:/usr/bin:/bin',
@@ -79,7 +84,12 @@ export function createKubernetesWorkspace(options: {
     runUserCommand(
       { ...input, threadId: id, args, transportGraceMs: 10_000 },
       launch(id, input.cli, input.bot),
-    );
+    ).catch((error: unknown) => {
+      retryStop(error);
+      throw error;
+    });
+  const maintain: WorkspaceMaintenanceLauncher = (owner) =>
+    launch(owner?.threadId, undefined, owner?.bot)('/var/tmp');
   return createCommandWorkspace({
     workspaceRoot: options.workspaceRoot,
     instructions:
@@ -90,7 +100,17 @@ export function createKubernetesWorkspace(options: {
       retireWorkspaceBot({
         threadId: id,
         bot,
-        launch: (owner) => launch(id, undefined, owner)('/var/tmp'),
+        launch: maintain,
+      }),
+    replaceBotUser: async (_id, bot) =>
+      options.replaceBotUser && (await unmappedBotUser(maintain, bot.uid))
+        ? options.replaceBotUser(bot)
+        : undefined,
+    pruneToolOutputs: async (maxAgeMs, pruneOptions) =>
+      pruneWorkspaceToolOutputs({
+        ...pruneOptions,
+        maxAgeMs: typeof maxAgeMs === 'function' ? await maxAgeMs() : maxAgeMs,
+        launch: maintain,
       }),
   });
 }

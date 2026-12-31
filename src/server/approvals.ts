@@ -18,8 +18,9 @@ import { appConfirmation } from '../ports/agent.ts';
 import { untrustedBlock } from '../shared/untrusted.ts';
 import { localTimestamp } from '../shared/date-locale.ts';
 import { lockKey, locksTable } from './locks.ts';
-import { withdrawnSql } from './turn-chain.ts';
+import { inChatSql, withdrawnSql } from './turn-chain.ts';
 import { afterCommit, transaction } from './transaction.ts';
+import { chromeRequestArgs, isChromeAction } from './chrome-browser.ts';
 import { computerRequestArgs, isComputerAction } from './computer-use.ts';
 import { createErrorRedactor } from './redaction.ts';
 import type { CaptureAnalytics } from './analytics.ts';
@@ -51,7 +52,6 @@ export interface ApprovalWork {
 
 export interface ApprovalDescription {
   turn: TurnRef;
-  channel?: string;
   action: string;
   args: Record<string, unknown>;
   details?: Record<string, unknown>;
@@ -111,7 +111,7 @@ function chatConfirmationSql(match: string, delivered = false) {
   FROM approvals a JOIN turns u ON u.id=a.turn_id
   WHERE ${match}
     AND a.owner_id=$2 AND u.owner_id=$2 AND a.thread_id=$3 AND u.thread_id=$3
-    AND ($4='web' OR u.channel=$4 OR a.confirmation_message_id=COALESCE((SELECT m.reply_to_message_id FROM messages m
+    AND ($4='web' OR (u.channel=$4 AND to_jsonb(u)->>'bot_id' IS NULL) OR a.confirmation_message_id=COALESCE((SELECT m.reply_to_message_id FROM messages m
       WHERE m.id=$5::uuid AND m.owner_id=$2 AND m.thread_id=$3 AND m.role='assistant' AND m.turn_id IS NULL AND m.hidden_at IS NULL),$5::uuid)${
         delivered ? ` OR ${deliveredSql('a.confirmation_message_id', '$2', '$4')}` : ''
       })
@@ -133,6 +133,13 @@ type TurnRow = {
   background: boolean;
   channel: string;
 };
+
+const jsonbText = (text: string) => toUSVString(text).replaceAll('\0', '\uFFFD');
+
+const jsonbJson = (value: unknown) =>
+  JSON.stringify(value ?? null).replace(/\\(?:\\|u(?:0000|d[89a-f][0-9a-f]{2}))/g, (escape) =>
+    escape === '\\\\' ? escape : '\uFFFD',
+  );
 
 const notRun = (error: unknown) =>
   Boolean(error && typeof error === 'object' && (error as { notRun?: unknown }).notRun === true);
@@ -304,17 +311,18 @@ export async function turnOrigin(turnId: string) {
   }
 }
 
-export async function turnStartedSideEffect(turnId: string) {
+export async function turnStartedSideEffect(turnId: string, replies = true) {
   return Boolean(
     (
       await pool.query<{ started: boolean }>(
         `SELECT
            EXISTS (SELECT 1 FROM turns WHERE id=$1 AND owner_id=$2 AND outside_action_at IS NOT NULL)
            OR EXISTS (SELECT 1 FROM approvals WHERE owner_id=$2 AND (turn_id=$1 OR execution_turn_id=$1)
-             AND status IN ('confirmed','executing','uncertain','completed'))
-           OR EXISTS (SELECT 1 FROM messages WHERE owner_id=$2 AND turn_id=$1 AND role='assistant')
+             AND status IN ('pending','confirmed','executing','uncertain','completed','declined','expired'))
+           OR ($3 AND EXISTS (SELECT 1 FROM tasks WHERE owner_id=$2 AND turn_id=$1))
+           OR ($3 AND EXISTS (SELECT 1 FROM messages WHERE owner_id=$2 AND turn_id=$1 AND role='assistant'))
            AS started`,
-        [turnId, ownerId],
+        [turnId, ownerId, replies],
       )
     ).rows[0]?.started,
   );
@@ -356,7 +364,6 @@ export async function createApprovals(
     args: Record<string, unknown>,
     expectedRevision?: number,
     client?: PoolClient,
-    answered?: boolean,
   ) => Promise<void>,
   interpret?: (reply: string, signal?: AbortSignal) => Promise<boolean | undefined>,
   describe?: (
@@ -372,10 +379,8 @@ export async function createApprovals(
 ) {
   const failureReason = (error: unknown) =>
     Array.from(
-      toUSVString(
-        redact(
-          (error instanceof Error ? error.message : String(error)) || 'The action failed.',
-        ).replaceAll('\0', '\uFFFD'),
+      jsonbText(
+        redact((error instanceof Error ? error.message : String(error)) || 'The action failed.'),
       ),
     )
       .slice(0, 4000)
@@ -425,9 +430,11 @@ export async function createApprovals(
       ? ['version']
       : isComputerAction(action)
         ? computerRequestArgs
-        : [];
+        : isChromeAction(action)
+          ? chromeRequestArgs
+          : [];
     const loose = ignored.length > 0;
-    let details = options.details ? JSON.stringify(options.details) : undefined;
+    let details = options.details ? jsonbJson(options.details) : undefined;
     turn = { ...turn };
     const allowed = options.allowed === true;
     let needsConfirmation = !allowed;
@@ -447,7 +454,9 @@ export async function createApprovals(
       if (options.sourceMessageId && options.sourceMessageId !== current.message_id) {
         steering = (
           await client.query<{ id: string; text: string }>(
-            `SELECT m.id,m.text FROM messages m WHERE m.id=$1 AND m.owner_id=$2 AND m.thread_id=$3 AND m.turn_id=$4
+            `SELECT m.id,m.text FROM messages m WHERE m.id=$1 AND m.owner_id=$2 AND m.thread_id=$3
+             AND (m.turn_id=$4 OR EXISTS (SELECT 1 FROM turns q WHERE q.message_id=m.id AND q.owner_id=m.owner_id
+               AND q.thread_id=m.thread_id AND q.parent_turn_id=$4 AND q.source IN ('user','task') AND q.status='succeeded'))
              AND m.role='user' AND m.hidden_at IS NULL AND NOT ${withdrawnSql('m')}`,
             [options.sourceMessageId, ownerId, turn.threadId, turn.turnId],
           )
@@ -693,14 +702,12 @@ export async function createApprovals(
         if (pending)
           return {
             cached: false as const,
-            approval: pending,
             question: pending.question as string,
           };
       }
       return {
         authorMessageId,
         source: current.source,
-        channel: current.channel,
         repeatedScope,
         ...(describing ? { work: await workOf(client, current.task_id, schedule) } : {}),
       };
@@ -770,7 +777,7 @@ export async function createApprovals(
           return { [appConfirmation]: existing.question as string };
         }
         if (options.prepareConfirmation)
-          details = JSON.stringify({
+          details = jsonbJson({
             ...(details ? JSON.parse(details) : {}),
             ...(await options.prepareConfirmation()),
           });
@@ -782,7 +789,6 @@ export async function createApprovals(
           (await describe!(
             {
               turn: { ...turn },
-              ...(replacesInstruction && instructionChange ? { channel: existing.channel } : {}),
               action,
               args: JSON.parse(encoded),
               ...(details || (replacesInstruction && instructionChange)
@@ -847,29 +853,27 @@ export async function createApprovals(
         "INSERT INTO messages(id,owner_id,thread_id,turn_id,role,text,bot_id) VALUES($1,$2,$3,$4,'assistant',$5,$6)",
         [messageId, ownerId, turn.threadId, turn.turnId, question, botId],
       );
-      const approval = (
-        await client.query(
-          "INSERT INTO approvals(id,owner_id,thread_id,turn_id,action,args,status,source_message_id,confirmation_message_id,expected_revision,details,title,instruction_change,decline,card_question) VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9,$10::jsonb,$11,$12::jsonb,$13,$14) RETURNING *",
-          [
-            randomUUID(),
-            ownerId,
-            turn.threadId,
-            turn.turnId,
-            action,
-            snapshot,
-            inspected.authorMessageId,
-            messageId,
-            expectedRevision ?? null,
-            details ?? null,
-            title ?? null,
-            instructionChange ? JSON.stringify(instructionChange) : null,
-            decline ?? null,
-            cardQuestion?.trim() || null,
-          ],
-        )
-      ).rows[0];
+      await client.query(
+        "INSERT INTO approvals(id,owner_id,thread_id,turn_id,action,args,status,source_message_id,confirmation_message_id,expected_revision,details,title,instruction_change,decline,card_question) VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9,$10::jsonb,$11,$12::jsonb,$13,$14)",
+        [
+          randomUUID(),
+          ownerId,
+          turn.threadId,
+          turn.turnId,
+          action,
+          snapshot,
+          inspected.authorMessageId,
+          messageId,
+          expectedRevision ?? null,
+          details ?? null,
+          title ?? null,
+          instructionChange ? JSON.stringify(instructionChange) : null,
+          decline ?? null,
+          cardQuestion?.trim() || null,
+        ],
+      );
       options.signal?.throwIfAborted();
-      return { cached: false as const, approval, question, source: inspected.source };
+      return { cached: false as const, question, source: inspected.source };
     };
     const proposal = await transaction(
       async (client) => {
@@ -907,10 +911,10 @@ export async function createApprovals(
         await pool.query(
           `SELECT m.id FROM messages m JOIN turns u ON u.id=m.turn_id WHERE m.owner_id=$1 AND u.owner_id=$1 AND m.thread_id=$2 AND m.role='assistant' AND m.hidden_at IS NULL
            AND ($3='web' OR u.channel=$3${delivered ? ` OR ${deliveredSql('m.id', '$1', '$3')}` : ''})
-           AND m.bot_id IS NOT DISTINCT FROM $5::uuid
+           AND ${inChatSql('m', '$5::uuid', '$2')}
            AND NOT EXISTS (SELECT 1 FROM messages s WHERE s.id=$4 AND s.owner_id=$1 AND s.thread_id=$2 AND date_trunc('milliseconds',s.created_at)<date_trunc('milliseconds',m.created_at))
            AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.owner_id=$1 AND n.thread_id=$2 AND n.role='assistant' AND n.turn_id IS NULL AND ($3='web' OR n.delivered_channel=$3) AND n.hidden_at IS NULL
-             AND n.bot_id IS NOT DISTINCT FROM $5::uuid AND (n.created_at,n.id)>(m.created_at,m.id)
+             AND ${inChatSql('n', '$5::uuid', '$2')} AND (n.created_at,n.id)>(m.created_at,m.id)
              AND NOT EXISTS (SELECT 1 FROM messages s WHERE s.id=$4 AND s.owner_id=$1 AND s.thread_id=$2 AND date_trunc('milliseconds',s.created_at)<date_trunc('milliseconds',n.created_at)))
            ORDER BY m.created_at DESC,m.id DESC LIMIT 1`,
           [
@@ -1066,7 +1070,6 @@ export async function createApprovals(
           selected.args,
           selected.expected_revision ?? undefined,
           client,
-          true,
         );
       })().then(
         () => undefined,
@@ -1135,31 +1138,36 @@ export async function createApprovals(
         })
           .then((result) => ({
             status: 'completed' as const,
-            result: JSON.parse(JSON.stringify(result ?? null)),
+            result: JSON.parse(jsonbJson(result)) as unknown,
           }))
           .catch((error: unknown) => ({
             status: notRun(error) ? ('expired' as const) : ('uncertain' as const),
             error: failureReason(error),
           }));
-    if (!approval.refused)
-      await pool.query(
-        "UPDATE approvals SET status=$2,result=$3 WHERE id=$1 AND owner_id=$4 AND status='executing'",
-        [
-          approval.id,
-          outcome.status,
-          JSON.stringify(
-            outcome.status === 'completed' ? outcome.result : { error: outcome.error },
-          ),
-          ownerId,
-        ],
-      );
+    const saved = approval.refused
+      ? outcome
+      : ((
+          await pool.query<{ status: typeof outcome.status; result: unknown }>(
+            `WITH saved AS (UPDATE approvals SET status=$2,result=$3 WHERE id=$1 AND owner_id=$4 AND status='executing' RETURNING status,result)
+             SELECT status,result FROM saved
+             UNION ALL SELECT CASE WHEN status='executing' THEN 'uncertain' ELSE status END,result FROM approvals WHERE id=$1 AND owner_id=$4 AND NOT EXISTS (SELECT 1 FROM saved)`,
+            [
+              approval.id,
+              outcome.status,
+              JSON.stringify(
+                outcome.status === 'completed' ? outcome.result : { error: outcome.error },
+              ),
+              ownerId,
+            ],
+          )
+        ).rows[0] ?? outcome);
     changed(
-      outcome.status === 'completed' ? 'executed' : outcome.status,
+      saved.status === 'completed' ? 'executed' : saved.status,
       approval.action,
       approval.turn_source,
     );
     signal.throwIfAborted();
-    return { prompt: confirmedOutcome(approval.action, outcome, true) };
+    return { prompt: confirmedOutcome(approval.action, saved, true) };
   }
 
   async function stoppedOutcomes(turnId: string) {

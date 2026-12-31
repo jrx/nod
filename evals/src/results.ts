@@ -4,6 +4,7 @@ import type { UsageDetails } from '../../src/shared/execution.ts';
 export interface CheckResult {
   id: string;
   kind: 'check' | 'judge';
+  rescued?: boolean;
   group: 'task' | 'product';
   criterion?: string;
   na?: boolean;
@@ -22,7 +23,6 @@ export interface Diagnosis {
   blame: 'agent' | 'scenario' | 'mock' | 'harness';
   turningPoint: string;
   fix: string;
-  confidence: number;
 }
 
 export interface AttemptResult {
@@ -48,6 +48,7 @@ export interface AttemptResult {
   budgetCostUsd?: number;
   toolErrors: number;
   firstReplySeconds: number | null;
+  firstReactionSeconds?: number | null;
   judgeCostUsd: number | null;
   judgeTokens?: number;
   metrics?: {
@@ -76,6 +77,8 @@ export interface AttemptResult {
   };
   final: string;
   transcript: string;
+  reviewChat?: Array<{ role: 'user' | 'assistant'; text: string; attachment: boolean }>;
+  approvalRoute?: Array<{ action: string; status: string }>;
   groundTruth: string;
   diagnosis?: Diagnosis;
 }
@@ -94,6 +97,7 @@ export interface RunManifest {
   scenarioIds?: string[];
   shard?: { index: number; total: number; scenarioIds: string[] };
   k: number;
+  optionalProductRate?: number;
   provenance: Record<string, string>;
 }
 

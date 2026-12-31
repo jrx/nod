@@ -23,7 +23,7 @@ One server belongs to one person. Its access token grants full access to that pe
 | Requirement   | Detail                                                                                                           |
 | ------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Computer      | Linux AMD64 or ARM64, or a Mac with Docker Desktop. Start with two CPU cores, 8 GB of memory, and 50 GB of disk. |
-| Tools         | Docker Engine 25 or newer with Compose v2, OpenSSL, and `sha256sum` or `shasum`. Source builds also need Git.    |
+| Tools         | Docker Engine 24 or newer with Compose v2, OpenSSL, and `sha256sum` or `shasum`. Source builds also need Git.    |
 | Remote access | An SSH tunnel, or a domain and inbound ports 80 and 443 for HTTPS.                                               |
 | Model         | Connect one after startup. No model key is needed to install the server.                                         |
 
@@ -218,7 +218,7 @@ The database, workspace, and browser stay private. Model keys and saved credenti
 
 The workspace uses a separate firewall container. It blocks private and reserved IPv4 destinations, including cloud metadata services, and external IPv6 traffic. The workspace starts only after this firewall is ready. Keep the `workspace-network` service and its network settings when you change the Compose file. Its DNS requests use public resolvers at `1.1.1.1` and `8.8.8.8`. These rules do not change the server's own connections to models or apps.
 
-The stack uses named volumes for its persistent data. Recreating a container keeps those volumes. Deleting the volumes removes your data.
+The stack uses named volumes for its persistent data. Recreating a container keeps those volumes. Deleting the volumes removes your data. If only the database is new, Nod keeps the files of earlier conversations in the data volume.
 
 ## Use the Kubernetes runtime
 
@@ -252,7 +252,7 @@ Create a server-only ServiceAccount and bind that restricted Role to it with a R
 
 Set `command: ["sleep", "infinity"]` on the workspace container so it stays available for exec. Without this override, the image inherits `node` as its default command and exits when standard input closes.
 
-Use the matching upstream workspace and browser images. The workspace runtime needs root with only `SETUID`, `SETGID`, and `SETPCAP`. Each command drops to the workspace, connected CLI, or bot user, clears capabilities, and sets no-new-privileges. Each bot runs as its own user in group 1003, with its own folder and home in the task workspace. The browser runs as UID 1000. Neither runtime pod needs a service account token, privileged mode, a Docker socket, or a host mount.
+Use the matching upstream workspace and browser images. The workspace runtime needs root with only `SETUID`, `SETGID`, and `SETPCAP`. Each command drops to the workspace, connected CLI, or bot user, clears capabilities, and sets no-new-privileges. Each bot runs as its own user in group 1003, with its own folder and home in the task workspace. The browser runs as UID 1000. Set `shareProcessNamespace: true` on the browser pod and keep its restart policy at `Always`. Nod recovers a browser that stops responding by ending its worker process, which can't be ended while it is process 1 in its container. Neither runtime pod needs a service account token, privileged mode, a Docker socket, or a host mount.
 
 Mount the same persistent workspace directory at `/var/lib/nod/workspaces` in the server and `/workspace` in the workspace pod. Set the workspace root alone to owner `1000:1003` (UID:GID) and mode `0710`. The server can create task directories. Bots can reach their own folders by path, but can't list or write to the workspace root.
 
@@ -280,7 +280,7 @@ NOD_IMAGE_TAG="$(git rev-parse HEAD)" node deployment/self-host/check.mjs
 NOD_IMAGE_TAG="$(git rev-parse HEAD)" node deployment/kubernetes/check.mjs
 ```
 
-These commands assume a clean checkout and images matching the local Docker engine's architecture. The Compose check tests authentication, workspace and browser execution, and persistence. The Kubernetes check creates a separate kind cluster with temporary credentials, a database, and volumes. It checks startup, authentication, bot user isolation, command cancellation, recovery after a lost command connection, binary file transfer, browser interaction, and restricted exec permissions. Both checks remove their test environments and call no model or connected account. The kind check uses its own kubeconfig and doesn't change your current cluster context.
+These commands assume a clean checkout and images matching the local Docker engine's architecture. The Compose check tests authentication, workspace and browser execution, and persistence. The Kubernetes check creates a separate kind cluster with temporary credentials, a database, and volumes. It checks startup, authentication, bot user isolation, command cancellation, recovery after a lost command connection, cleanup of expired tool outputs, browser worker restart, binary file transfer, browser interaction, and restricted exec permissions. Both checks remove their test environments and call no model or connected account. The kind check uses its own kubeconfig and doesn't change your current cluster context.
 
 The self-host bundle workflow runs both checks against the same images on AMD64 and ARM64 before packaging. The disposable kind cluster doesn't enforce your production network policies. Test those policies, connected CLI isolation, and an isolated backup restore in your deployment before updating production.
 
@@ -292,7 +292,7 @@ This is a maintained fork integration, not an upstream Kubernetes installer. You
 
 ## Keep it running
 
-For Docker installations, the containers restart when Docker starts. On a Mac, Docker Desktop starts after you sign in when its startup setting is enabled. Kubernetes installations use the restart and replacement behavior of their Deployments and StatefulSets instead.
+For Docker installations, the containers restart when Docker starts. If the workspace, its firewall or the browser is down, Nod starts it again before the next command that needs it. On a Mac, Docker Desktop starts after you sign in when its startup setting is enabled. Kubernetes installations use the restart and replacement behavior of their Deployments and StatefulSets instead.
 
 Follow [Back up and update a server](/deploy/server-operations/) before your first update. Keep the Vault key with your backup; the database alone cannot recover saved credentials.
 

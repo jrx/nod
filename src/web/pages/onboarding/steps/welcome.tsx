@@ -1,32 +1,32 @@
 import { useEffect, type CSSProperties } from 'react';
-import { DataSharing } from '../../../components/data-sharing';
-import { LockKeyhole, MousePointerClick, ShieldCheck, Sparkles } from '../../../components/icons';
-import { NodGlyph } from '../../../components/motion';
-import { Button } from '../../../components/ui';
+import { dataSharingDetailsUrl } from '../../../components/data-sharing';
+import { LockKeyIcon, CursorIcon, ShieldCheckIcon, PaperPlaneTiltIcon } from '../../../ui/icons';
+import { Button } from '../../../ui/button';
 import { appPages } from '../../../../shared/app-links';
 import { desktopRuntimeAvailable } from '../../../lib/desktop';
 import { legalLinks } from '../../../../shared/onboarding';
 import type { StepProps } from '..';
+import './welcome.css';
 
 function differentiators(local: boolean) {
   return [
     {
-      icon: MousePointerClick,
+      icon: CursorIcon,
       title: 'Gets tasks done',
       text: 'Nod uses your apps and its own browser to complete tasks.',
     },
     {
-      icon: Sparkles,
+      icon: PaperPlaneTiltIcon,
       title: 'Works proactively',
-      text: `Turn on automatic preparation in ${appPages['/settings/notifications']} to get useful work from app changes, within a monthly allowance.`,
+      text: `Turn on proactive work in ${appPages['/settings']} > General and Nod prepares useful work when your apps change, within its own monthly limit.`,
     },
     {
-      icon: LockKeyhole,
+      icon: LockKeyIcon,
       title: `Runs on your ${local ? 'computer' : 'server'}`,
       text: 'Nod works in a private workspace. Sign in with your AI provider or use your own key.',
     },
     {
-      icon: ShieldCheck,
+      icon: ShieldCheckIcon,
       title: 'Keeps you in control',
       text: 'Nod asks you before taking potentially dangerous actions.',
     },
@@ -35,8 +35,6 @@ function differentiators(local: boolean) {
 
 export function Welcome({
   onNext,
-  usageShared,
-  traces,
   actionLabel = 'Get started',
   local = desktopRuntimeAvailable() ||
     ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname),
@@ -57,7 +55,7 @@ export function Welcome({
     <section className="ob-step ob-welcome">
       <div className="ob-welcome-content">
         <h1 className="ob-welcome-wordmark" aria-label="Nod">
-          <NodGlyph size={48} mode="bounce" className="ob-welcome-mark" />
+          <img src="/nod-logo.png" alt="" width={48} height={48} className="ob-welcome-mark" />
           <span aria-hidden="true">Nod</span>
         </h1>
         <p className="ob-welcome-copy">An assistant that takes work off your plate.</p>
@@ -69,7 +67,7 @@ export function Welcome({
               style={{ '--point-delay': `${200 + index * 90}ms` } as CSSProperties}
             >
               <span className="ob-welcome-point-icon" aria-hidden="true">
-                <Icon size={18} />
+                <Icon />
               </span>
               <span>
                 <strong>{title}</strong>
@@ -78,32 +76,31 @@ export function Welcome({
             </li>
           ))}
         </ul>
-        {usageShared && (
-          <p className="ob-welcome-usage">
-            Please keep usage data on so the Nod team can see where I get stuck.
-            <br />
-            <DataSharing className="ob-link" usage traces={traces?.enabled} />
-          </p>
-        )}
-        <Button onClick={onNext}>{actionLabel}</Button>
+        <Button variant="brand" onClick={onNext}>
+          {actionLabel}
+        </Button>
       </div>
-      {note && <WelcomeNote />}
+      {note && <WelcomeNote actionLabel={actionLabel} />}
     </section>
   );
 }
 
-export function WelcomeNote() {
+export function WelcomeNote({ actionLabel = 'Get started' }: { actionLabel?: string }) {
   return (
     <p className="ob-welcome-note">
-      This is a preview version of Nod, developed by n8n
-      <br />
-      <a className="ob-link" href={legalLinks.terms} target="_blank" rel="noreferrer">
-        Terms of Use
+      By clicking {actionLabel}, you agree to the{' '}
+      <a className="text-link" href={legalLinks.terms} target="_blank" rel="noreferrer">
+        Nod Terms of Use
       </a>
-      {' · '}
-      <a className="ob-link" href={legalLinks.privacy} target="_blank" rel="noreferrer">
-        Privacy policy
+      . Our{' '}
+      <a className="text-link" href={legalLinks.privacy} target="_blank" rel="noreferrer">
+        Privacy Policy
+      </a>{' '}
+      explains{' '}
+      <a className="text-link" href={dataSharingDetailsUrl} target="_blank" rel="noreferrer">
+        how Nod uses your data
       </a>
+      .
     </p>
   );
 }

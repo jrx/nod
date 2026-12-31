@@ -1,3 +1,17 @@
+import './ui/dialog.css';
+import './ui/motion.css';
+import './components/setup-progress.css';
+import './styles.css';
+import './ui/tabs.css';
+import './components/model-failure.css';
+import './theme.css';
+import './tones.css';
+import './pages/secondary-pages.css';
+import './components/desktop-update-toast.css';
+import './components/connect-row.css';
+import './ui/select.css';
+import './ui/action-menu.css';
+import './ui/tooltip.css';
 import { accessReady } from './bootstrap';
 import { configureAnalytics } from './lib/analytics';
 import { sessionStore } from './lib/session';
@@ -5,18 +19,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App, loadWorkspace } from './app';
 import { AppRoot } from './components/app-boundary';
-import './components/dialog.css';
-import './styles.css';
-import './components/tabs.css';
-import './components/model-failure.css';
-import './components/private-entry.css';
-import './theme.css';
-import './pages/secondary-pages.css';
-import './components/desktop-update-toast.css';
-import './components/connect-row.css';
-import './components/search-picker.css';
-import './components/action-menu.css';
-import './components/tooltip.css';
+import { TooltipProvider } from './ui/tooltip';
 
 let client: typeof import('./lib/analytics-client') | undefined;
 let surveysReady = false;
@@ -60,7 +63,9 @@ updateAnalytics();
 void accessReady.finally(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <AppRoot>{(sessionState) => <App sessionState={sessionState} />}</AppRoot>
+      <TooltipProvider>
+        <AppRoot>{(sessionState) => <App sessionState={sessionState} />}</AppRoot>
+      </TooltipProvider>
     </StrictMode>,
   ),
 );

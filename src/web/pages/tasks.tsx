@@ -1,20 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import {
-  CalendarClock,
-  ChevronDown,
-  Circle,
-  CircleAlert,
-  CircleCheck,
-  CircleSlash,
-  Clock,
-  Globe2,
-  Hourglass,
-  LoaderCircle,
-  LockKeyhole,
-  MessageCircle,
-  MessageSquare,
-} from '../components/icons';
+  CalendarDotsIcon,
+  CaretDownIcon,
+  CircleIcon,
+  WarningCircleIcon,
+  CheckCircleIcon,
+  GlobeIcon,
+  CircleNotchIcon,
+  LockKeyIcon,
+  ChatCircleIcon,
+} from '../ui/icons';
 import type {
   Activity,
   Schedule,
@@ -22,14 +18,18 @@ import type {
   TaskDetail,
   WorkspaceCommand,
 } from '../../shared/contracts';
-import { taskHeadline, taskLabels } from '../../shared/task-status';
+import { taskCancelReasons, taskHeadline, taskLabels } from '../../shared/task-status';
 import { InlineName } from '../components/inline-name';
 import { WorkspaceCommandDialog, WorkspaceCommandLine } from '../components/workspace-command';
 import { pageDataCache } from '../lib/page-data-cache';
 import { api } from '../lib/api';
 import { NewPlan, PlanToast, ScheduleTask } from '../components/plan-controls';
-import { Button, Loading, Notice } from '../components/ui';
+import { TaskNeedsYou } from '../components/task-reply';
+import { Button, ButtonLink } from '../ui/button';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
 import { MessageText } from '../components/message';
+import { focusMessage, botPath } from '../lib/bots';
 import { usePageData } from '../hooks/use-page-data';
 import { captureAnalytics } from '../lib/analytics';
 import { desktopRuntimeAvailable } from '../lib/desktop';
@@ -38,20 +38,19 @@ import { post, errorMessage } from '../lib/api';
 import { ScheduleRow } from './schedule';
 import { ScheduleIdeas } from '../components/schedule-ideas';
 import { WorkModel } from '../components/model-choices';
+import './tasks.css';
 
 const icons = {
-  queued: Clock,
-  failed: CircleAlert,
-  working: LoaderCircle,
-  needs_you: MessageCircle,
-  waiting: Hourglass,
-  scheduled: CalendarClock,
-  done: CircleCheck,
-  cancelled: CircleSlash,
+  queued: null,
+  failed: WarningCircleIcon,
+  working: null,
+  needs_you: ChatCircleIcon,
+  waiting: null,
+  scheduled: CalendarDotsIcon,
+  done: null,
+  cancelled: null,
 };
 const closed = (task: Task) => task.status === 'done' || task.status === 'cancelled';
-const showMessage = (messageId: string) =>
-  window.dispatchEvent(new window.CustomEvent('nod:focus-message', { detail: { messageId } }));
 
 function TaskActivity({ id }: { id: string }) {
   const data = usePageData<TaskDetail>(`/api/tasks/${id}`);
@@ -86,7 +85,7 @@ function TaskActivity({ id }: { id: string }) {
           ) : (
             <span>
               {event.type === 'tool_failed' && (
-                <CircleAlert size={14} aria-label="Failed" className="task-activity-failed" />
+                <WarningCircleIcon size="sm" aria-label="Failed" className="task-activity-failed" />
               )}
               {event.parentRunId ? 'Helper · ' : ''}
               {event.summary}
@@ -107,7 +106,7 @@ function TaskCommands({ id }: { id: string }) {
   return (
     <section className="task-commands" aria-label="Workspace commands">
       <p className="task-commands-where">
-        <LockKeyhole size={14} aria-hidden="true" />
+        <LockKeyIcon size="sm" aria-hidden="true" />
         Nod runs these in its isolated workspace. You can view them here.
       </p>
       {data.error ? (
@@ -138,7 +137,15 @@ function TaskCommands({ id }: { id: string }) {
   );
 }
 
-export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
+export function TaskCard({
+  task,
+  open,
+  onAnswered,
+}: {
+  task: Task;
+  open?: boolean;
+  onAnswered?(): void;
+}) {
   const headingId = useId();
   const [toggled, setExpanded] = useState(false);
   const expanded = open || toggled;
@@ -158,7 +165,7 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
       : !closed(task) && index === (task.stepIndex ?? 0)
         ? 'current'
         : 'todo';
-  const chevron = <ChevronDown size={16} aria-hidden="true" className="task-preview-chevron" />;
+  const chevron = <CaretDownIcon aria-hidden="true" className="task-preview-chevron" />;
   const handoffMessage = task.browserHandoff ? task.questionMessageId : null;
   const startMessage =
     task.status === 'done'
@@ -187,11 +194,7 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
               {task.title}
             </span>
             <span className="task-status" data-status={task.status}>
-              <Icon
-                size={16}
-                aria-hidden="true"
-                className={task.status === 'working' ? 'spin' : undefined}
-              />
+              {Icon && <Icon aria-hidden="true" />}
               {taskLabels[task.status]}
             </span>
             {!open && chevron}
@@ -223,10 +226,17 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
                 await pageDataCache.refresh('/api/tasks', true);
               }}
             />
-            {task.status === 'needs_you' && task.question && (
-              <div className="task-preview-question">
-                <MessageText text={task.question} />
-              </div>
+            {task.status === 'needs_you' && (task.question || task.questionMessageId) && (
+              <TaskNeedsYou
+                task={task}
+                active={expanded}
+                onAnswered={onAnswered}
+                onStopTask={async () => {
+                  captureAnalytics('task_action', { action: 'stop' });
+                  await post(`/api/tasks/${task.id}/stop`);
+                  onAnswered?.();
+                }}
+              />
             )}
             {closed(task) && task.result && (
               <div className="task-preview-result">
@@ -238,7 +248,13 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
                 {steps.map((step, index) => {
                   const progress = state(index);
                   const StepIcon =
-                    progress === 'done' ? CircleCheck : progress === 'current' ? Icon : Circle;
+                    progress === 'done'
+                      ? CheckCircleIcon
+                      : progress !== 'current'
+                        ? CircleIcon
+                        : task.status === 'working'
+                          ? CircleNotchIcon
+                          : (Icon ?? CircleIcon);
                   return (
                     <li
                       key={index}
@@ -246,7 +262,6 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
                       aria-current={progress === 'current' ? 'step' : undefined}
                     >
                       <StepIcon
-                        size={16}
                         aria-hidden="true"
                         className={
                           progress === 'current' && task.status === 'working' ? 'spin' : undefined
@@ -259,12 +274,9 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
               </ol>
             )}
             <p className="task-preview-meta">
-              <Clock size={16} aria-hidden="true" />
-              <span>
-                {task.closedAt
-                  ? `${task.status === 'cancelled' ? 'Stopped' : 'Finished'} ${formatDateTime(task.closedAt, format)}`
-                  : `Started ${formatDateTime(task.createdAt, format)}`}
-              </span>
+              {task.closedAt
+                ? `${task.status === 'cancelled' ? 'Stopped' : 'Finished'} ${formatDateTime(task.closedAt, format)}${task.result && task.cancelReason ? ` · ${taskCancelReasons[task.cancelReason]}` : ''}`
+                : `Started ${formatDateTime(task.createdAt, format)}`}
             </p>
             {!closed(task) && (task.waitingFor.length > 0 || task.nextCheck || task.doneWhen) && (
               <ul className="task-facts">
@@ -293,36 +305,43 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
               <p className="task-preview-meta">Owner update queued</p>
             )}
             <div className="task-preview-actions">
+              {task.delegation && task.botId && (
+                <ButtonLink variant="ghost" href={botPath(task.botId)}>
+                  Open {task.delegation.name} →
+                </ButtonLink>
+              )}
               {handoffMessage ? (
                 <Button
                   variant="ghost"
-                  size="sm"
                   onClick={() => {
                     captureAnalytics('task_action', { action: 'open_browser' });
-                    showMessage(handoffMessage);
+                    focusMessage(handoffMessage, task.botId ?? undefined);
                   }}
                 >
-                  <Globe2 size={16} aria-hidden="true" />
+                  <GlobeIcon aria-hidden="true" />
                   Open browser
                 </Button>
               ) : (
                 startMessage && (
                   <Button
                     variant="ghost"
-                    size="sm"
                     onClick={() => {
                       captureAnalytics('task_action', { action: 'show_in_chat' });
-                      showMessage(startMessage);
+                      focusMessage(
+                        startMessage,
+                        task.delegation && startMessage === task.delegation.messageId
+                          ? undefined
+                          : (task.botId ?? undefined),
+                      );
                     }}
                   >
-                    <MessageSquare size={16} aria-hidden="true" />
+                    <ChatCircleIcon aria-hidden="true" />
                     Show in chat
                   </Button>
                 )
               )}
               <Button
                 variant="ghost"
-                size="sm"
                 aria-expanded={showActivity}
                 onClick={() => {
                   if (!showActivity) captureAnalytics('task_action', { action: 'show_activity' });
@@ -333,7 +352,6 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
               </Button>
               <Button
                 variant="ghost"
-                size="sm"
                 aria-expanded={showCommands}
                 onClick={() => {
                   if (!showCommands) captureAnalytics('task_action', { action: 'show_commands' });
@@ -345,7 +363,6 @@ export function TaskCard({ task, open }: { task: Task; open?: boolean }) {
               {!closed(task) && (
                 <Button
                   variant="ghost"
-                  size="sm"
                   disabled={stopping}
                   onClick={async () => {
                     captureAnalytics('task_action', { action: 'stop' });
@@ -389,7 +406,7 @@ function LoadError({
   return (
     <Notice>
       Could not load {what}. {error}{' '}
-      <Button variant="ghost" size="sm" disabled={refreshing} onClick={() => void retry()}>
+      <Button variant="ghost" disabled={refreshing} onClick={() => void retry()}>
         {refreshing ? 'Retrying…' : 'Try again'}
       </Button>
     </Notice>
@@ -441,7 +458,7 @@ export function Scheduled({
       <PlanToast />
       <header className="page-heading secondary-heading">
         <div className="secondary-heading-actions">
-          <Button variant="ghost" size="sm" onClick={() => onAsk('Show my rules')}>
+          <Button variant="ghost" onClick={() => onAsk('Show my rules')}>
             Rules
           </Button>
           {!empty && <NewPlan onAsk={onAsk} />}
@@ -486,7 +503,7 @@ export function Scheduled({
           ) : empty ? (
             <section className="schedule-empty" aria-labelledby="schedule-empty-title">
               <span className="schedule-empty-icon" aria-hidden="true">
-                <CalendarClock size={18} />
+                <CalendarDotsIcon />
               </span>
               <div className="schedule-empty-text">
                 <h2 id="schedule-empty-title">Create your first schedule</h2>
@@ -504,7 +521,7 @@ export function Scheduled({
             <details className="schedule-inactive" ref={inactiveGroup} open={showInactiveByDefault}>
               <summary>
                 Inactive <span>{inactive.length}</span>
-                <ChevronDown size={16} aria-hidden="true" />
+                <CaretDownIcon aria-hidden="true" />
               </summary>
               <div className="schedule-list">
                 {inactive.map((schedule) => (
@@ -531,7 +548,7 @@ export function Scheduled({
         <details className="schedule-inactive">
           <summary>
             Finished <span>{finished.length}</span>
-            <ChevronDown size={16} aria-hidden="true" />
+            <CaretDownIcon aria-hidden="true" />
           </summary>
           <div className="saved-plan-list">
             {finished.map((task) => (

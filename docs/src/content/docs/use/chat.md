@@ -38,6 +38,8 @@ Select **Search chat** to search stored messages in the current conversation. Se
 
 Nod loads earlier messages automatically as you scroll toward the top and keeps your reading position. Select **Back to latest** above the message box to return to the newest message.
 
+When you open the chat after replies you haven't read, it starts at a **New messages** line. Switching to another window or tab and back keeps your place. Replies that arrived while you were away get a **New messages** line and stay unread until you scroll, click, type or send.
+
 Action confirmation cards show the action status after you answer. [Usage](/use/spending/) shows the recorded action results.
 
 ## Send an audio message
@@ -71,6 +73,8 @@ ElevenLabs and OpenAI voices are multilingual: they speak the language of the re
 Under **Free voices**, select **Download** for a one-time download of about 180 MB, with no account needed. The chooser shows download progress, then preparation. Voices become selectable only when preparation completes. You can cancel your download or retry a failed attempt; your current voice stays selected. Local replies offer English, Spanish, French, Hindi, Italian and Brazilian Portuguese voices. Downloads need an internet connection; downloaded voices run on the computer hosting nod. Choose a local assistant voice to keep both transcription and replies local, including when you have an API connection. Local speech can take longer on slower computers. A ChatGPT or Claude subscription alone does not include those providers' speech APIs.
 
 ## See visual answers
+
+Short lists of suggestions stay in chat unless you ask for a file. For a longer guide, Nod shares a Markdown file and gives the main finding in chat. If you asked how to do something, the message also tells you what to do first.
 
 When a visual makes an answer easier to understand, nod can include lists, schedules, labelled details, side-by-side comparisons, message drafts, images, seat plans or diagrams. Flight, location, venue and chart cards in earlier messages still show as they were; new answers use the card types above instead.
 
@@ -108,6 +112,8 @@ For large files or formats whose waveform your browser can't read, the player sh
 
 ## Keep talking while Nod works
 
+If Nod is still working on your message after about a second, 👀 appears on it. It disappears when Nod replies or stops. It doesn't add a message to your chat or mean an action is approved.
+
 The message box stays open while Nod works, so you can send another message at any time. A status line beside the animated Nod mark always shows what's happening:
 
 | The line says                                                           | What it means                                                                                                                                                                                                                                                           |
@@ -132,7 +138,7 @@ After an operation finishes, the line keeps up to four recent operations, with t
 
 ![Expanded recent activity below the current step and above the message box.](../../../assets/screens/chat-recent-activity.png)
 
-The line follows only the work on your messages. A task started in chat shows its progress on its own card, which opens from the tasks line at the end of the chat, and a question from a task or schedule shows it on the small line above that question. When your message goes to a task, the line's place shows that task's title and current step under your message. This happens when you reply to one of the task's messages or answer its question, or when Nod sends your message to the task. The task's progress stays there until it posts a message, finishes or needs you. Select it to open the task. Meanwhile, the line above an earlier question from that task shows only the task's name. While anything works, the message box says **Send another message to Nod…**. While tasks started in chat run, one line at the end of the chat counts them and says how many need you, such as "2 tasks running · 1 needs you". Select it to open a task's card. See [Tasks](/use/tasks/).
+While Nod replies, the line follows only the work on your messages. A question from a task or schedule shows on the small line above that question. When Nod isn't replying, the line shows an open task instead: its title and current step, or that it needs you. Select it to open the task. Meanwhile, the line above an earlier question from that task shows only the task's name. A badge on Nod's avatar counts the open tasks the line doesn't show; select it to open Nod's panel with all its tasks. While anything works, the message box says **Send another message to Nod…**. See [Tasks](/use/tasks/).
 
 ### Send more while Nod works
 
@@ -146,7 +152,7 @@ For longer tasks you request, Nod looks for a small useful part it can check bef
 
 Nod sends the first result that meets these conditions as soon as it is ready, then continues the full request. It follows your delivery instructions. Later related findings arrive together. Each partial result states material limits and checked coverage.
 
-Routine activity stays in the live line. Time passing alone does not trigger another message. If no useful result is supported, Nod keeps checking. The status line continues while work remains.
+In the web and desktop apps, Nod’s opening reply stays in chat even if it starts a lookup or pauses for approval. Routine updates appear in the live line. Answers to messages you send while Nod works still appear in chat. Time passing alone does not trigger another message. If no useful result is supported, Nod keeps checking. The status line continues while work remains.
 
 ### When Nod stops
 
@@ -161,8 +167,8 @@ In the sidebar, a dot next to Nod marks new messages you haven't read.
 ### In Telegram and WhatsApp
 
 - **typing…** shows while Nod works on something you asked for, and stays on during slow steps.
-- A message you send while Nod works gets a 👀 reaction until Nod reads it.
-- Telegram also shows a quoted progress section when its first message [supports live updates](/use/channels/#while-nod-works). Named steps use your conversation language; fallbacks such as **Using Gmail** or **Running code**, and retry notes, are in English. Telegram doesn't show the **Waiting for** line. A longer request has one short opening message so the progress has a place to update; a saved task uses its start message.
+- Nod uses 👀 while it works on your first reply. A message you send while Nod works gets a 👀 reaction until Nod reads it.
+- Telegram also shows a quoted progress section when its first message [supports live updates](/use/channels/#while-nod-works). Named steps use your conversation language; fallbacks such as **Using Gmail** or **Running code**, and retry notes, are in English. Telegram doesn't show the **Waiting for** line. If Nod sends an opening reply, it can update the progress there. A saved task uses its start message.
 - WhatsApp Business Cloud connections stop typing when the 24-hour reply window closes. QR connections have no such limit.
 
 None of these send a notification. See [Message cadence](/how-it-works/agent-runtime/#message-cadence). A file Nod shares is attached to its next answer, or sent on its own when none follows.
@@ -197,7 +203,7 @@ macOS controls whether badges appear. In **System Settings > Notifications > Nod
 
 When a task needs a decision, an approval or your help in its browser, it asks and waits. Reply to its question to continue the session that asked. Other tasks can keep working. A question from a task or a scheduled run has a small line above it with the name of that work and a pink dot while it waits for you. After you answer a scheduled run, the line shows a pulsing dot and the current step while the work continues. After you answer a task, the task's progress shows at the bottom of the chat instead, and the line keeps only the task's name. For a task, select the line to go to its card. For actions that need a yes or no, see [Approvals](/trust/approvals/).
 
-For a question with a few useful answers, Nod shows the question as a card with its choices, each marked A, B, C, one line each. Select a choice, then select **Send** to reply to that question, even when a newer question appears below it. When Nod says you can pick one or more, select every choice that fits, add your own in **Type your own answer** if you like, then select **Send** or press Enter.
+For a question with a few useful answers, Nod shows the question as a card with its choices, each marked A, B, C, one line each. If you can pick only one answer, selecting it sends your reply immediately, even when a newer question appears below it. When Nod says you can pick one or more, select every choice that fits, add your own in **Type your own answer** if you like, then select **Send** or press Enter.
 
 To answer in your own words, type in **Type your own answer** at the bottom of the card, then select **Send** or press Enter. Select **Dismiss** to close the prompt without sending a reply. To attach files or write at length, reply to the question from the message box instead. After your answer is sent, the card keeps only what you chose or wrote, in place of a separate reply. An answer with a file or a voice recording appears as your own message below the question instead. Stopped, dismissed or replaced questions no longer offer choices. Telegram and WhatsApp show the choices as text, which you can reply to normally.
 
@@ -215,11 +221,11 @@ Nod has one main chat. `/clear` does not create a second conversation or delete 
 
 ## Stop Nod
 
-While Nod works, the status line under the chat shows its work on your messages, and each task started in chat shows its progress on its card, which opens from the tasks line at the end of the chat.
+While Nod works, the status line under the chat shows its work on your messages. When Nod isn't replying, it shows an open task, and a badge on Nod's avatar counts the other tasks.
 
-While the message box is empty, **Stop** appears beside the send button while Nod is working. Select it to stop Nod. The send button stays in place and becomes available when you type a message.
+While Nod is working and the message box is empty, the send button becomes **Stop**. Select it to stop Nod. For one second after you click send, it ignores clicks, so a double-click doesn't stop the work you just started. Type a message, attach a file or record audio to get the send button back.
 
-The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as an email that was already sent.
+The main Stop control ends active work, cancels queued messages and open questions, and closes open tasks in main chat and its assigned tasks. Independent bot sessions continue. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as an email that was already sent.
 
 A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 
@@ -229,7 +235,9 @@ When a run you started stops on an error or on your spending limit, Nod tells yo
 
 The failure links to **Settings > Models**. You can check the connection or choose another model there. A connection or stream failure also keeps the available cause and request phase. It does not establish whether a provider outage or your network caused the failure. When Nod records a failure for your model, the provider's reason also shows above the message box, and automatic work on that model waits. Failures Nod retries on its own, such as an overload, aren't recorded. After your message fails at the model, and while a failure is recorded, a notice above the message box lets you switch to another connected model or try again with the same model. Both buttons send your last message again when it failed at the model and was plain text. A message with attachments, a reply or a card answer isn't sent again for you, so send it again yourself. You can still start a new request yourself. See [Models](/connect/models/) for recovery details.
 
-Nod can also end a run after five repeated failures for the same tool. These include invalid input, unavailable tools, and failed sign-in or action review checks. A successful call resets that tool's count. Nod keeps the last specific cause, so you can see what stopped the work. Approval and sign-in checks still apply when you ask again.
+If the model sends too much data or repeats white space in a tool call, Nod stops the stream. The incomplete call does not run. Send a new request to continue.
+
+Nod can also end a run after five repeated failures for the same tool. These include invalid input, unavailable tools, app actions that don't exist, and failed sign-in or action review checks. A successful call resets that tool's count. Nod keeps the last specific cause, so you can see what stopped the work. Approval and sign-in checks still apply when you ask again.
 
 If the service reports an oversized tokens-per-minute request, the error keeps its requested and allowed token counts and suggests shortening the conversation or choosing a model with a higher limit. If a daily quota error includes a retry delay, Nod gives you an approximate wait time. A per-minute quota error, such as a free tier's limit on input tokens per minute, names the limit and the approximate wait time when the service gives one, and suggests waiting, shortening the conversation or choosing another model. For an account or workspace usage cap, wait for the limit to reset or check its settings; a workspace admin may need to raise it. Nod's next turn knows what went wrong.
 
@@ -239,15 +247,17 @@ If Nod may have sent or changed something, verify the result yourself or ask Nod
 
 ## Choose the model
 
-Open the **Settings** page, then **Models** to choose the model Nod uses from your connected providers. See [Models](/connect/models/).
+Open **Settings**, then **Models** to choose the model Nod uses from your connected providers. See [Models](/connect/models/).
 
 ## Adjust the sidebar
 
 On a wide screen, drag the sidebar's right edge to make it wider or narrower. Drag it all the way to the left to shrink it to a narrow rail of avatars and icons, and drag the rail's edge to the right to open it again. In the rail, rest the pointer on an avatar to see its name and latest message. Double-click the edge to return to the usual width. You can also Tab to the edge and use the arrow keys. Narrow screens use the navigation menu at the top.
 
-## Desktop shortcuts
+## Keyboard shortcuts
 
-In the desktop app, hold Command on a Mac or Ctrl on Windows and Linux to reveal the navigation tooltips. These are the same tooltips shown on hover. Use that key with 1–6 for Chat, Scheduled, Apps, Channels, Usage and Vault, including while the chat message box is focused; B expands or collapses the sidebar, and comma opens Settings. Web browsers keep their own shortcuts.
+Press Command+comma on a Mac or Ctrl+comma on Windows and Linux to open Settings, in the desktop app and in the web app. Settings opens over the screen you were on; press Escape or select outside it to close it. Most settings save as soon as you change them. While you're still editing a memory note, a skill or a new model or voice connection, Nod asks whether to save or discard it before closing.
+
+In the desktop app, hold Command on a Mac or Ctrl on Windows and Linux to reveal the navigation tooltips. These are the same tooltips shown on hover. Use that key with 1–6 for Chat, Scheduled, Apps, Channels, Usage and Vault (Usage and Vault open in Settings), including while the chat message box is focused, and with B to expand or collapse the sidebar. In the web app, the browser keeps these shortcuts.
 
 ## React to messages
 
@@ -265,8 +275,8 @@ Links to Nod screens open in the current window. A link to **Settings > Models**
 | Scheduled work                  | **Scheduled** in the sidebar              |
 | App connections                 | **Apps** in the sidebar                   |
 | Telegram and WhatsApp           | **Channels** in the sidebar               |
-| Spending and activity           | **Usage** in the sidebar                  |
-| Saved logins and cards          | **Vault** in the sidebar                  |
+| Spending and activity           | **Settings > Usage**                      |
+| Saved logins and cards          | **Settings > Vault**                      |
 | General preferences             | **Settings** at the bottom of the sidebar |
 | Model connections and selection | **Settings > Models**                     |
 | Saved notes and skills          | **Settings > Memory**                     |

@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { EyeOff } from 'lucide-react';
+import { EyeSlashIcon } from '../ui/core-icons';
 import { connectToServer, sessionStore } from '../lib/session';
-import { NodGlyph } from './motion';
-import { Button, Field, Input, Notice } from './controls';
+import { BrandMark } from './brand';
+import { Button } from '../ui/button';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
+import { Notice } from '../ui/notice';
 
 export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> }) {
   const [key, setKey] = useState('');
@@ -27,7 +30,7 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
         onSubmit={(event) => void connect(event)}
       >
         <header className="server-access-header">
-          <NodGlyph size={72} mode="still" />
+          <BrandMark />
           <h1 id="server-access-title">Connect to Nod</h1>
           <p>
             This server runs your assistant. Every browser and app you connect to it shares the same
@@ -49,13 +52,13 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
           />
         </Field>
         {error && <Notice>{error}</Notice>}
-        <Button type="submit" disabled={busy || !key.trim()}>
+        <Button type="submit" size="lg" disabled={busy || !key.trim()}>
           {busy ? 'Connecting…' : 'Connect'}
         </Button>
         <p className="server-access-note">
           Keep this token private. It gives full access to your assistant.{' '}
           <a
-            className="ob-link"
+            className="text-link"
             href="https://nod.n8n.io/docs/deploy/self-host/"
             target="_blank"
             rel="noreferrer"
@@ -75,7 +78,7 @@ export function AccessTemplate() {
         <ServerAccess onConnected={sessionStore.refresh} />
       </template>
       <template id="hide-token">
-        <EyeOff size={18} aria-hidden="true" />
+        <EyeSlashIcon aria-hidden="true" />
       </template>
       <template id="access-error">
         <Notice>{null}</Notice>

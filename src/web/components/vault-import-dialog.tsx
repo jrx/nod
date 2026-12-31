@@ -3,7 +3,10 @@ import type { VaultImportResult } from '../../shared/contracts';
 import { parsePasswordCsv, type ImportedLogin } from '../../shared/password-import';
 import { api, errorMessage } from '../lib/api';
 import { formatNumber } from '../lib/date-format';
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
+import { Button, buttonVariants } from '../ui/button';
+import { Dialog, DialogActions, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
+import { Notice } from '../ui/notice';
+import './vault-details.css';
 
 function logins(count: number) {
   return count === 1 ? '1 login' : `${formatNumber(count)} logins`;
@@ -104,9 +107,11 @@ export function VaultImportDialog({
                 close(false);
               }}
             >
-              <Button type="submit" autoFocus>
-                Done
-              </Button>
+              <DialogActions>
+                <Button type="submit" autoFocus>
+                  Done
+                </Button>
+              </DialogActions>
             </form>
           </>
         ) : (
@@ -120,14 +125,16 @@ export function VaultImportDialog({
                 void submit();
               }}
             >
-              <Button variant="outline" render={<label className="vault-import-file" />}>
+              <label
+                className={buttonVariants({ variant: 'secondary', className: 'vault-import-file' })}
+              >
                 {file ? file.name : 'Choose file'}
                 <input
                   type="file"
                   accept=".csv,text/csv"
                   onChange={(event) => void choose(event.target.files?.[0])}
                 />
-              </Button>
+              </label>
               {file && (
                 <p>
                   {[
@@ -142,9 +149,11 @@ export function VaultImportDialog({
                 </p>
               )}
               {error && <Notice>{error}</Notice>}
-              <Button type="submit" disabled={!file?.logins.length || busy}>
-                Import
-              </Button>
+              <DialogActions>
+                <Button type="submit" disabled={!file?.logins.length || busy}>
+                  Import
+                </Button>
+              </DialogActions>
             </form>
           </>
         )}

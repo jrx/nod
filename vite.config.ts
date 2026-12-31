@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import { brotliCompress } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import './scripts/css-imports.mjs';
 
+const chatEditor = /[\\/]web[\\/]components[\\/]composer[\\/]editor\.ts$/;
 const brotli = promisify(brotliCompress);
 
 function startupAssets(): Plugin {
@@ -41,10 +43,7 @@ function startupAssets(): Plugin {
         .replace(placeholder, () => content);
       const editor = Object.values(bundle).find(
         (file) =>
-          file.type === 'chunk' &&
-          Object.keys(file.modules).some((id) =>
-            /[\\/]web[\\/]lib[\\/]composer-editor\.ts$/.test(id),
-          ),
+          file.type === 'chunk' && Object.keys(file.modules).some((id) => chatEditor.test(id)),
       );
       if (!editor) this.error('Missing chat editor.');
       page.source = page.source.replace(
@@ -123,18 +122,17 @@ function startupAssets(): Plugin {
         return chunk.fileName;
       };
       const input = entryFiles('src/web/chat.html');
-      input.add(entryChunk(/[\\/]web[\\/]lib[\\/]composer-editor\.ts$/));
+      input.add(entryChunk(chatEditor));
       await measure('chat input', input, 500_000, 140_000);
       const files = entryFiles('index.html');
       await measure('web entry', files, 550_000, 150_000);
       files.add(entryChunk(/[\\/]web[\\/]workspace\.tsx$/));
       await measure('workspace', files, 1_000_000, 275_000);
-      files.add(entryChunk(/[\\/]web[\\/]pages[\\/]chat\.tsx$/));
+      files.add(entryChunk(/[\\/]web[\\/]pages[\\/]chat[\\/]index\.tsx$/));
       for (const file of input) files.add(file);
-      const renderer = chunks.find((chunk) =>
-        /[\\/]clay[\\/]clay\.js$/.test(chunk.facadeModuleId ?? ''),
-      );
-      if (renderer) files.add(renderer.fileName);
+      files.add(entryChunk(/[\\/]clay[\\/]surface\.js$/));
+      for (const key of Object.keys(bundle))
+        if (/^assets\/clay(?:-worker)?-[\w-]+\.js$/.test(key)) files.add(key);
       await measure('chat', files, 1_790_000, 485_000);
       const analytics = chunks.find((chunk) =>
         /[\\/]web[\\/]lib[\\/]analytics-client\.ts$/.test(chunk.facadeModuleId ?? ''),
@@ -154,6 +152,7 @@ export default defineConfig(({ mode }) => {
   const desktop = mode === 'desktop';
   return {
     plugins: [react(), !desktop && startupAssets()],
+    worker: { format: 'es' },
     server: { host: '127.0.0.1', port: 4310, strictPort: true },
     build: {
       outDir: desktop ? 'dist/desktop-ui' : 'dist/web',
@@ -177,7 +176,7 @@ export default defineConfig(({ mode }) => {
                   { name: 'theme', test: /theme\.css$/ },
                   {
                     name: 'chat-common',
-                    test: /[\\/]web[\\/]lib[\\/](?:chat-draft|attachment-url|opening|plain-draft|safe-link|connection-url|ui-preferences)\.ts$/,
+                    test: /[\\/]web[\\/](?:components[\\/]composer[\\/](?:draft|opening)|lib[\\/](?:attachment-url|plain-draft|safe-link|connection-url|ui-preferences))\.ts$/,
                   },
                   { name: 'startup', test: /[\\/]web[\\/]main\.tsx$/ },
                   {
@@ -190,10 +189,10 @@ export default defineConfig(({ mode }) => {
                     name: 'attachment',
                     test: /[\\/]web[\\/](?:components[\\/]attachment-files|lib[\\/]attachment-(?:url|kind))\.ts$/,
                   },
-                  { name: 'editor', test: /[\\/]web[\\/]lib[\\/]composer-editor\.ts$/ },
+                  { name: 'editor', test: chatEditor },
                   {
                     name: 'controls',
-                    test: /[\\/]web[\\/]components[\\/](?:ui\.tsx|icon-drawings\.ts)$/,
+                    test: /[\\/]web[\\/]ui[\\/](?:dialog|popover|search-field|toggle-group|segmented-control|loading|notice)\.tsx$/,
                   },
                   {
                     name: 'file-controls',
@@ -206,7 +205,7 @@ export default defineConfig(({ mode }) => {
                   },
                   {
                     name: 'connections',
-                    test: /[\\/](?:shared[\\/]model-quota|web[\\/]lib[\\/](?:secondary-pages|connection-url)|web[\\/]components[\\/](?:service-logo|model-failure|connect-row|action-menu)|web[\\/]hooks[\\/]use-app-sign-in)\.tsx?$/,
+                    test: /[\\/](?:shared[\\/]model-quota|web[\\/]lib[\\/](?:secondary-pages|connection-url)|web[\\/]components[\\/](?:service-logo|model-failure|connect-row)|web[\\/]ui[\\/]action-menu|web[\\/]hooks[\\/]use-app-sign-in)\.tsx?$/,
                   },
                   {
                     name: 'preferences',
@@ -216,12 +215,12 @@ export default defineConfig(({ mode }) => {
                   { name: 'workspace', test: /[\\/]web[\\/]workspace\.tsx$/ },
                   {
                     name: 'message',
-                    test: /[\\/]web[\\/]components[\\/](?:message|private-entry|artifact-workspace)\.tsx?$/,
+                    test: /[\\/]web[\\/]components[\\/](?:message[\\/]index|private-entry|artifact-workspace)\.tsx?$/,
                   },
                 ],
               },
             },
-        treeshake: { manualPureFunctions: ['n8nIcon', 'lucideIcon'] },
+        treeshake: { manualPureFunctions: ['phosphorIcon', 'nodIcon'] },
       },
     },
   };

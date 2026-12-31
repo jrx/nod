@@ -50,8 +50,27 @@ ipcRenderer.on('nod:navigate', (_event, path) => {
 });
 
 ipcRenderer.on('nod:feedback:open', () => {
-  if (!feedbackListeners.size) pendingFeedback = true;
-  else for (const listener of feedbackListeners) listener();
+  if (!feedbackListeners.size) {
+    pendingFeedback = true;
+    return;
+  }
+  ipcRenderer.send('nod:feedback:opened');
+  for (const listener of feedbackListeners) listener();
+});
+
+ipcRenderer.on('nod:check-responsiveness', () => {
+  const acknowledge = (evidence) => {
+    requestAnimationFrame(() => ipcRenderer.send('nod:renderer-responsive', evidence));
+  };
+  const input = (event) => {
+    if (!event.isTrusted) return;
+    window.removeEventListener('keydown', input, true);
+    window.removeEventListener('pointerdown', input, true);
+    acknowledge('input');
+  };
+  window.addEventListener('keydown', input, true);
+  window.addEventListener('pointerdown', input, true);
+  acknowledge('frame');
 });
 
 const remote = process.argv.includes('--nod-remote');
@@ -80,9 +99,6 @@ contextBridge.exposeInMainWorld('nodDesktop', {
   ...(localRuntime
     ? {
         localRuntime,
-        status: localRuntime.status,
-        prepare: localRuntime.prepare,
-        onStatus: localRuntime.subscribeStatus,
       }
     : {}),
   remote,
@@ -99,7 +115,6 @@ contextBridge.exposeInMainWorld('nodDesktop', {
     ipcRenderer.on('nod:updates:status', receive);
     return () => ipcRenderer.removeListener('nod:updates:status', receive);
   },
-  openSettings: (section = 'general') => invoke('nod:settings:open', section),
   onNavigate: (listener) => {
     if (typeof listener !== 'function') throw new TypeError('A navigation listener is required.');
     navigationListeners.add(listener);
@@ -136,6 +151,7 @@ contextBridge.exposeInMainWorld('nodDesktop', {
     feedbackListeners.add(listener);
     if (pendingFeedback) {
       pendingFeedback = false;
+      ipcRenderer.send('nod:feedback:opened');
       listener();
     }
     return () => feedbackListeners.delete(listener);

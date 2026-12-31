@@ -49,7 +49,8 @@ const query = (
   runs: boolean,
 ) => `SELECT DISTINCT ON (u.session_id) u.id,u.channel,u.status,COALESCE(u.started_at,u.created_at) AS since,
     ${ownerStarted()} AS owner_started,t.id AS task_id,t.title,o.site,o.detail,o.calling,o.tool,h.recent,
-    u.bot_id,
+    u.bot_id,u.created_at,
+    CASE WHEN u.source='user' AND NOT u.background AND u.status='running' THEN u.message_id END AS request_id,
     GREATEST(COALESCE(u.started_at,u.created_at),w.last) AS quiet_since,
     COALESCE(t.message_id,(SELECT m.id FROM messages m WHERE m.turn_id=u.id AND m.owner_id=u.owner_id
       AND m.role='assistant' ORDER BY m.created_at,m.id LIMIT 1)) AS message_id,
@@ -111,8 +112,9 @@ const toolLabels = new Map([
   ['fetch content', 'Reading a web page'],
   ['get search content', 'Reading search results'],
   ['flights', 'Searching flights'],
-  ['browser', 'Using the browser'],
-  ['browser run', 'Using the browser'],
+  ['browser', 'Using Nod’s browser'],
+  ['browser run', 'Using Nod’s browser'],
+  ['chrome', 'Using your Chrome'],
   ['computer', 'Using an app'],
   ['delegate', 'Working with helpers'],
   ['create audio', 'Making audio'],
@@ -125,6 +127,19 @@ const skillVerbs: Record<string, [string, string]> = {
   'skills patch': ['Updating', 'Updated'],
 };
 
+const chromeLiveSteps: Record<string, string> = {
+  status: 'Checking your Chrome connection',
+  tabs: 'Checking your Chrome tabs',
+  open: 'Opening in your Chrome',
+  navigate: 'Opening in your Chrome',
+  snapshot: 'Reading in your Chrome',
+  click: 'Clicking in your Chrome',
+  type: 'Typing in your Chrome',
+  press: 'Pressing a key in your Chrome',
+  focus: 'Focusing your Chrome',
+  close: 'Closing a tab in your Chrome',
+};
+
 function labelTool(tool: string, site: string | null, detail: string | null, done: boolean) {
   if (tool === 'web search' && detail)
     return { tool: `${done ? 'Searched' : 'Searching'} “${detail}”`, site: null };
@@ -133,6 +148,16 @@ function labelTool(tool: string, site: string | null, detail: string | null, don
   const skillVerb = skillVerbs[tool];
   if (skillVerb && detail)
     return { tool: `${skillVerb[done ? 1 : 0]} your “${detail}” skill`, site: null };
+  if (tool === 'chrome' || tool.startsWith('chrome ')) {
+    const step = tool.startsWith('chrome ') ? tool.slice('chrome '.length) : '';
+    const live = (step && chromeLiveSteps[step]) || 'Using your Chrome';
+    const label = done ? toolTitle(tool) : live;
+    return { tool: site ? `${label} · ${site}` : label, site: null };
+  }
+  if (tool === 'browser' || tool === 'browser run' || tool.startsWith('browser ')) {
+    const label = done ? toolTitle(tool) : 'Using Nod’s browser';
+    return { tool: site ? `${label} · ${site}` : label, site: null };
+  }
   const label = done ? toolTitle(tool) : !site ? toolLabels.get(tool) : undefined;
   return { ...(label ? { tool: label } : {}), site };
 }
@@ -152,6 +177,7 @@ export function createActivity({
 }) {
   let last = '[]';
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let acknowledgementTimer: ReturnType<typeof setTimeout> | undefined;
   let publishing = Promise.resolve();
   let statusChanged = false;
   let working = false;
@@ -190,7 +216,7 @@ export function createActivity({
 
   let scheduleRunsReady = false;
 
-  async function read(): Promise<LiveWork[]> {
+  async function read(schedule = false): Promise<LiveWork[]> {
     if (!scheduleRunsReady) {
       scheduleRunsReady = Boolean(
         (await pool.query("SELECT to_regclass('schedule_runs') AS name")).rows[0]?.name,
@@ -199,6 +225,21 @@ export function createActivity({
     const runs = scheduleRunsReady;
     const { rows } = await pool.query(query(runs), [ownerId, trimCharacters]);
     const name = model?.();
+    const now = Date.now();
+    let next = Infinity;
+    for (const row of rows) {
+      if (!row.request_id || row.message_id) continue;
+      const due = row.created_at.getTime() + 1000;
+      if (due > now) next = Math.min(next, due);
+      else row.acknowledged = row.request_id;
+    }
+    if (schedule && !closed) {
+      clearTimeout(acknowledgementTimer);
+      if (Number.isFinite(next)) {
+        acknowledgementTimer = setTimeout(publish, Math.max(0, next - Date.now()));
+        acknowledgementTimer.unref();
+      }
+    }
     return rows
       .map((row) => ({
         turnId: row.id,
@@ -235,6 +276,7 @@ export function createActivity({
             }
           : {}),
         channel: row.channel,
+        ...(row.acknowledged ? { acknowledgedMessageId: row.acknowledged as string } : {}),
         ...(row.message_id ? { messageId: row.message_id } : {}),
         ...(row.received_message_ids?.length
           ? { received: true as const, receivedMessageIds: row.received_message_ids }
@@ -257,7 +299,7 @@ export function createActivity({
     statusChanged = false;
     publishing = publishing
       .then(async () => {
-        const items = visible(await read());
+        const items = visible(await read(true));
         const next = JSON.stringify(items);
         if (next === last) return;
         last = next;
@@ -279,7 +321,7 @@ export function createActivity({
   };
 
   return {
-    read,
+    read: () => read(),
     current: async () => visible(await read()),
     start() {
       events.on('event', listen);
@@ -288,6 +330,7 @@ export function createActivity({
     close() {
       events.off('event', listen);
       clearTimeout(timer);
+      clearTimeout(acknowledgementTimer);
       closed = true;
       clearInterval(recheck);
     },

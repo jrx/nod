@@ -7,12 +7,17 @@ import {
 import { createHash } from 'node:crypto';
 import { serviceEnvironment } from '../process.ts';
 import type { ConnectedCli } from '../../ports/computer.ts';
-import { botIdentity, threadIdentity } from '../../ports/thread-identity.ts';
+import {
+  botIdentity,
+  firstBotUser,
+  isBotUser,
+  threadIdentity,
+} from '../../ports/thread-identity.ts';
 import {
   appEnvironmentNamePattern,
   appEnvironmentNameMaxLength,
 } from '../../shared/app-definitions.ts';
-import type { CommandProcess } from '../command-process.ts';
+import { excerpt, readToolText, type CommandProcess } from '../command-process.ts';
 
 const cliInstallProgram = `import bz2,fcntl,gzip,hashlib,json,lzma,os,shutil,subprocess,sys
 prefix=os.path.realpath(sys.argv[1])
@@ -82,8 +87,7 @@ export interface BotAccount {
 }
 
 export function botAccount(bot: BotAccount): BotAccount {
-  if (!Number.isInteger(bot.uid) || bot.uid < 100_000 || bot.uid > 1_000_000_000)
-    throw new Error('Invalid bot user.');
+  if (!isBotUser(bot.uid)) throw new Error('Invalid bot user.');
   return { id: botIdentity(bot.id), uid: bot.uid };
 }
 
@@ -101,6 +105,8 @@ export const workspaceCommandProgram = `import os,sys,json,base64,selectors,subp
 import ctypes
 try: ctypes.CDLL(None,use_errno=True).prctl(36,1,0,0,0)
 except Exception: pass
+sys.stdout.write('{"type":"ready"}\\n')
+sys.stdout.flush()
 def read_request():
  buf=bytearray()
  while True:
@@ -121,6 +127,26 @@ def sealed(path):
   if info.st_uid not in (0,os.getuid()) or info.st_mode&0o022 and not info.st_mode&0o1000: raise ValueError()
   if part=='/': return path
   part=os.path.dirname(part)
+def account():
+ uid=os.getuid()
+ home=os.environ.get('HOME','')
+ if not ${firstBotUser}<=uid<=1000000000 or not home.startswith('/') or ':' in home or '\\n' in home or not glob.glob('/usr/lib/*/libnss_wrapper.so'): return {}
+ try: fd=os.open(home,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+ except OSError: return {}
+ try:
+  if os.fstat(fd).st_uid!=uid: return {}
+  entries=open('/etc/passwd').read().rstrip('\\n')+f'\\nbot-{uid}:x:{uid}:{os.getgid()}::{home}:/bin/bash\\n'
+  temp=f'.nod-passwd-{os.urandom(8).hex()}'
+  try:
+   with os.fdopen(os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd),'w') as file: file.write(entries)
+   os.replace(temp,'.nod-passwd',src_dir_fd=fd,dst_dir_fd=fd)
+  except OSError:
+   try: os.unlink(temp,dir_fd=fd)
+   except OSError: pass
+   return {}
+ except OSError: return {}
+ finally: os.close(fd)
+ return {'LD_PRELOAD':'libnss_wrapper.so','NSS_WRAPPER_PASSWD':home+'/.nod-passwd','NSS_WRAPPER_GROUP':'/etc/group'}
 try:
  line,control=read_request()
  if not line: raise ValueError('empty_request')
@@ -134,7 +160,7 @@ try:
  cli=r.get('cli')
  if cli is None:
   if not r['args'] or env: raise ValueError()
-  steps=[(r['args'],os.environ.copy(),timeout)]
+  steps=[(r['args'],{**os.environ,**account()},timeout)]
  else:
   install=float(r['installTimeoutMs'])/1000
   if not re.fullmatch(r'[0-9a-f-]{36}',cli['id']) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}',cli['command']) or not env or not 0<install: raise ValueError()
@@ -334,15 +360,43 @@ const byteSize = (bytes: number) =>
       ? `${bytes / 1024} KB`
       : `${bytes}-byte`;
 
+const refusals: Array<[string, RegExp]> = [
+  ['daemon', /docker daemon|docker api|error during connect/i],
+  ['container', /no such container|container .* is (?:not running|paused|restarting)/i],
+  ['chdir', /chdir|working directory/i],
+  ['user', /unable to find user|no matching entries in passwd|setuid|setgid|setgroups/i],
+  ['permission', /permission denied|operation not permitted/i],
+  ['not_found', /no such file or directory|not found/i],
+  ['oci', /oci runtime|unable to start container process/i],
+];
+
+function described(reason: string, details: string[]) {
+  const shown = details
+    .map((detail) => excerpt(detail))
+    .filter(Boolean)
+    .join(': ');
+  return shown ? `${reason} (${shown})` : reason;
+}
+
+function refusal(details: string[]) {
+  const text = details.filter((detail) => !/^exit code -?\d+$/.test(detail)).join('\n');
+  if (!text.trim()) return undefined;
+  return { reason: refusals.find(([, pattern]) => pattern.test(text))?.[0] ?? 'other' };
+}
+
 export class WorkspaceCommandError extends Error {
   stop?: (signal?: AbortSignal) => Promise<void>;
   constructor(
     readonly uncertain: boolean,
     message: string,
+    readonly disconnected = false,
   ) {
     super(message);
   }
 }
+
+export const neverStarted = (error: unknown) =>
+  error instanceof WorkspaceCommandError && error.disconnected && !error.uncertain;
 
 export type WorkspaceCommandLauncher = (
   command: string,
@@ -352,15 +406,16 @@ export type WorkspaceCommandLauncher = (
 
 export function workspaceLauncher(options: {
   container: string;
-  threadId: string;
+  threadId?: string;
   cli?: ConnectedCli;
   bot?: BotAccount;
   spawn?: WorkspaceCommandLauncher;
 }) {
   if (!/^nod-workspace(?:-[a-zA-Z0-9_-]+)?$/.test(options.container))
     throw new Error('WORKSPACE_CONTAINER must identify a Nod workspace.');
-  const id = threadIdentity(options.threadId);
+  const id = options.threadId === undefined ? undefined : threadIdentity(options.threadId);
   const bot = !options.cli && options.bot ? botAccount(options.bot) : undefined;
+  if (bot && !id) throw new Error('A bot command needs its task.');
   return (workdir: string) => () =>
     (options.spawn ?? spawn)(
       'docker',
@@ -441,13 +496,241 @@ export async function runUserCommand(
   }
 }
 
+export const pruneToolOutputsProgram = `import json,os,re,stat,sys,time
+r=json.load(sys.stdin)
+cutoff=time.time()-float(r['maxAgeMs'])/1000.0
+keep=set(r.get('keep') or [])
+legacy_re=re.compile(r'\\.nod/outputs/([0-9a-f]{64})(?=[.-])')
+serialized_re=re.compile(r'(?:^|\\n\\n)\\[(?:User|Assistant|Assistant tool calls|Tool result)\\]: ')
+max_read_bytes=16*1024*1024
+chunk_bytes=65536
+removed=0
+bots=[]
+def open_dir(parent_fd,name):
+ try: return os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent_fd)
+ except OSError: return None
+def list_dirs(dir_fd):
+ names=[]
+ try:
+  with os.scandir(dir_fd) as it:
+   for entry in it:
+    try:
+     if entry.is_dir(follow_symlinks=False): names.append(entry.name)
+    except OSError: pass
+ except OSError: pass
+ return names
+def stem_of(name):
+ if len(name)<64 or (len(name)>64 and name[64] not in '.-'): return None
+ s=name[:64]
+ return s if all(c in '0123456789abcdef' for c in s) else None
+def read_text(dir_fd,name):
+ fd=None
+ try:
+  fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=dir_fd)
+  info=os.fstat(fd)
+  if not stat.S_ISREG(info.st_mode) or info.st_size<=0 or info.st_size>max_read_bytes: return ''
+  chunks=[]
+  total=0
+  with os.fdopen(fd,'rb') as f:
+   fd=None
+   while total<max_read_bytes:
+    chunk=f.read(min(chunk_bytes,max_read_bytes-total))
+    if not chunk: break
+    chunks.append(chunk)
+    total+=len(chunk)
+  return b''.join(chunks).decode('utf-8','ignore')
+ except (OSError,MemoryError): return ''
+ finally:
+  if fd is not None: os.close(fd)
+def recovery_prefix(text):
+ m=serialized_re.search(text)
+ return text[:m.start()] if m else text
+def collect_hashes(text,into,queue=None):
+ if '.nod/outputs/' not in text: return
+ for m in legacy_re.finditer(text):
+  h=m.group(1)
+  if h not in into:
+   into.add(h)
+   if queue is not None: queue.append(h)
+def prune_outputs(nod_fd):
+ global removed
+ out_fd=open_dir(nod_fd,'outputs')
+ if out_fd is None: return
+ try:
+  local_keep=set(keep)
+  rec_fd=open_dir(nod_fd,'recovery')
+  if rec_fd is not None:
+   try:
+    with os.scandir(rec_fd) as it:
+     for entry in it:
+      try:
+       if entry.is_file(follow_symlinks=False): collect_hashes(recovery_prefix(read_text(rec_fd,entry.name)),local_keep)
+      except OSError: pass
+   finally: os.close(rec_fd)
+  names=[]
+  with os.scandir(out_fd) as it:
+   for entry in it:
+    try:
+     if entry.is_file(follow_symlinks=False): names.append(entry.name)
+    except OSError: pass
+  if local_keep:
+   by_stem={}
+   for name in names:
+    s=stem_of(name)
+    if s: by_stem.setdefault(s,[]).append(name)
+   scanned=set()
+   queue=list(local_keep)
+   while queue:
+    s=queue.pop()
+    if s in scanned: continue
+    scanned.add(s)
+    for name in by_stem.get(s,()):
+     collect_hashes(recovery_prefix(read_text(out_fd,name)),local_keep,queue)
+  for name in names:
+   try:
+    s=stem_of(name)
+    if s and s in local_keep: continue
+    info=os.lstat(name,dir_fd=out_fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_mtime>cutoff: continue
+    os.unlink(name,dir_fd=out_fd)
+    removed+=1
+   except OSError: pass
+ finally: os.close(out_fd)
+def prune_dir(base_fd):
+ nod_fd=open_dir(base_fd,'.nod')
+ if nod_fd is None: return
+ try:
+  prune_outputs(nod_fd)
+  runs_fd=open_dir(nod_fd,'runs')
+  if runs_fd is not None:
+   try:
+    for run in list_dirs(runs_fd):
+     run_fd=open_dir(runs_fd,run)
+     if run_fd is not None:
+      try:
+       run_nod_fd=open_dir(run_fd,'.nod')
+       if run_nod_fd is not None:
+        try: prune_outputs(run_nod_fd)
+        finally: os.close(run_nod_fd)
+      finally: os.close(run_fd)
+   finally: os.close(runs_fd)
+ finally: os.close(nod_fd)
+def prune_workspace(base_fd):
+ prune_dir(base_fd)
+ tasks_fd=open_dir(base_fd,'tasks')
+ if tasks_fd is not None:
+  try:
+   for task in list_dirs(tasks_fd):
+    task_fd=open_dir(tasks_fd,task)
+    if task_fd is not None:
+     try: prune_dir(task_fd)
+     finally: os.close(task_fd)
+  finally: os.close(tasks_fd)
+target=r.get('bot')
+if target:
+ fd=open_dir(None,target)
+ if fd is not None:
+  try: prune_workspace(fd)
+  finally: os.close(fd)
+else:
+ root_fd=open_dir(None,'/workspace')
+ if root_fd is not None:
+  try:
+   for thread in list_dirs(root_fd):
+    t_fd=open_dir(root_fd,thread)
+    if t_fd is None: continue
+    try:
+     prune_workspace(t_fd)
+     bots_fd=open_dir(t_fd,'bots')
+     if bots_fd is not None:
+      try:
+       for bot in list_dirs(bots_fd):
+        b_fd=open_dir(bots_fd,bot)
+        if b_fd is not None:
+         try:
+          uid=os.fstat(b_fd).st_uid
+          if uid==os.geteuid(): prune_workspace(b_fd)
+          elif ${firstBotUser}<=uid<=1000000000: bots.append([thread,bot,uid])
+         finally: os.close(b_fd)
+      finally: os.close(bots_fd)
+    finally: os.close(t_fd)
+  finally: os.close(root_fd)
+sys.stdout.write(json.dumps({'removed':removed,'bots':bots}))
+`;
+
+export type WorkspaceMaintenanceLauncher = (owner?: {
+  threadId: string;
+  bot: BotAccount;
+}) => () => CommandProcess;
+
+export async function pruneWorkspaceToolOutputs(options: {
+  maxAgeMs: number;
+  signal?: AbortSignal;
+  keep?: ReadonlySet<string>;
+  launch: WorkspaceMaintenanceLauncher;
+}): Promise<number> {
+  if (options.maxAgeMs <= 0) return 0;
+  const keep = options.keep?.size ? [...options.keep] : [];
+  const runAs = (launch: () => CommandProcess, payload: Record<string, unknown>) =>
+    runSupervisedCommand({
+      args: ['/usr/bin/python3', '-I', '-c', pruneToolOutputsProgram],
+      input: JSON.stringify(payload),
+      signal: options.signal,
+      timeoutMs: 30_000,
+      maxBytes: 65_536,
+      launch,
+    });
+  const main = await runAs(options.launch(), { maxAgeMs: options.maxAgeMs, keep });
+  if (main.exitCode) return 0;
+  const parsed = JSON.parse(main.stdout.toString() || '{}') as {
+    removed?: number;
+    bots?: Array<[string, string, number]>;
+  };
+  let removed = typeof parsed.removed === 'number' ? parsed.removed : 0;
+  for (const [thread, bot, uid] of parsed.bots ?? []) {
+    if (!isBotUser(uid)) continue;
+    try {
+      const threadId = threadIdentity(thread);
+      const botId = botIdentity(bot);
+      const res = await runAs(options.launch({ threadId, bot: { id: botId, uid } }), {
+        maxAgeMs: options.maxAgeMs,
+        keep,
+        bot: `/workspace/${threadId}/bots/${botId}`,
+      });
+      if (!res.exitCode) {
+        const sub = JSON.parse(res.stdout.toString() || '{}') as { removed?: number };
+        if (typeof sub.removed === 'number') removed += sub.removed;
+      }
+    } catch {}
+  }
+  return removed;
+}
+
+export async function unmappedBotUser(launch: WorkspaceMaintenanceLauncher, uid: number) {
+  const { stdout } = await runSupervisedCommand({
+    args: ['/bin/cat', '/proc/self/uid_map'],
+    timeoutMs: 30_000,
+    maxBytes: 65_536,
+    launch: launch(),
+  });
+  const ranges = stdout
+    .toString()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const mapped = (id: number) =>
+    ranges.some(([first, , count]) => id >= first! && id < first! + count!);
+  return !mapped(uid) && mapped(firstBotUser);
+}
+
 export async function retireWorkspaceBot(options: {
   threadId: string;
   bot: BotAccount;
-  launch(bot?: BotAccount): () => CommandProcess;
+  launch: WorkspaceMaintenanceLauncher;
 }) {
   const bot = botAccount(options.bot);
-  await stopUser(options.launch(bot));
+  await stopUser(options.launch({ threadId: options.threadId, bot })).catch(async (error) => {
+    if (!neverStarted(error) || !(await unmappedBotUser(options.launch, bot.uid))) throw error;
+  });
   const removed = await runSupervisedCommand({
     args: [
       '/bin/rm',
@@ -499,11 +782,12 @@ export function runSupervisedCommand(options: {
     let child: CommandProcess;
     try {
       child = options.launch();
-    } catch {
+    } catch (error) {
       return reject(
         new WorkspaceCommandError(
+          false,
+          `The workspace command did not run: its process could not be started (${error instanceof Error ? error.message : String(error)}).`,
           true,
-          'The workspace is unavailable. Start its container and restart Nod.',
         ),
       );
     }
@@ -512,6 +796,7 @@ export function runSupervisedCommand(options: {
     let incoming = '';
     let size = 0;
     let settled = false;
+    let started = false;
     let cancelling = false;
     let response: { code: number; reason: string | null } | undefined;
     let drain: ReturnType<typeof setTimeout> | undefined;
@@ -531,47 +816,73 @@ export function runSupervisedCommand(options: {
       clearTimeout(drain);
       options.signal?.removeEventListener('abort', cancel);
     };
-    let transportError = '';
-    const unavailable = (reason: string) => {
+    let stderr = '';
+    let disconnected = false;
+    const transportError = () => excerpt(stderr, true);
+    const fail = (uncertain: boolean, message: string) => {
       if (settled) return;
       settled = true;
-      logFailure('workspace_command_failed', new Error(reason));
       cleanup();
       child.stdin.destroy();
       child.kill('SIGKILL');
-      reject(
-        new WorkspaceCommandError(true, `The workspace command did not stop safely: ${reason}.`),
-      );
+      reject(new WorkspaceCommandError(uncertain, message, disconnected));
+    };
+    const notRun = (reason: string, ...details: string[]) => {
+      logFailure('workspace_command_not_run', new Error(reason), refusal(details));
+      fail(false, `The workspace command did not run: ${described(reason, details)}.`);
+    };
+    const unavailable = (reason: string, ...details: string[]) => {
+      disconnected ||= !started;
+      if (!started) return notRun(reason, ...details);
+      logFailure('workspace_command_failed', new Error(reason), refusal(details));
+      fail(true, `The workspace command did not stop safely: ${described(reason, details)}.`);
+    };
+    const disconnect = (reason: string, ...details: string[]) => {
+      disconnected = true;
+      unavailable(reason, ...details);
     };
     function cancel() {
+      if (!started) {
+        if (exceeded !== 'timeout' || options.signal?.aborted) fail(false, 'Task cancelled.');
+        else unavailable('its supervisor did not start in time', transportError());
+        return;
+      }
       if (settled || cancelling) return;
       cancelling = true;
       clearTimeout(timer);
       if (!response) child.stdin.write('{"type":"cancel"}\n');
       const drainMs = options.drainTimeoutMs ?? 8000;
-      drain = setTimeout(() => {
-        const detail = transportError.trim();
-        unavailable(
-          `it did not confirm it stopped within ${drainMs / 1000} seconds${detail ? ` (${detail})` : ''}`,
-        );
-      }, drainMs);
+      drain = setTimeout(
+        () =>
+          unavailable(
+            `it did not confirm it stopped within ${drainMs / 1000} seconds`,
+            transportError(),
+          ),
+        drainMs,
+      );
     }
     options.signal?.addEventListener('abort', cancel, { once: true });
-    child.on('error', (error) => unavailable(`its command stream failed (${error.message})`));
-    child.stdin.on('error', (error) => unavailable(`its command stream failed (${error.message})`));
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => {
-      transportError = (transportError + chunk).slice(-500);
+    child.on('error', (error) => disconnect('its command stream failed', error.message));
+    child.stdin.on('error', (error) => disconnect('its command stream failed', error.message));
+    child.stderr.on('data', (chunk: Buffer | string) => {
+      stderr = (stderr + readToolText(chunk)).slice(-4000);
     });
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      incoming += chunk;
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      incoming += started ? chunk.toString() : readToolText(chunk);
       for (let end = incoming.indexOf('\n'); end >= 0; end = incoming.indexOf('\n')) {
         const line = incoming.slice(0, end);
         incoming = incoming.slice(end + 1);
         try {
           const frame = JSON.parse(line);
           if (response) throw new Error();
+          if (!started) {
+            if (frame.type !== 'ready' || Object.keys(frame).length !== 1) throw new Error();
+            started = true;
+            child.stdin.write(request);
+            if (options.signal?.aborted) cancel();
+            continue;
+          }
           if (
             frame.type === 'error' &&
             typeof frame.reason === 'string' &&
@@ -581,11 +892,11 @@ export function runSupervisedCommand(options: {
               typeof frame.detail === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(frame.detail)
                 ? `: ${frame.detail}`
                 : '';
-            return unavailable(
-              frame.reason === 'stop_timeout'
-                ? 'its command did not stop within 6 seconds after cancellation'
-                : `its supervisor rejected the command request (${frame.reason}${detail})`,
-            );
+            return frame.reason === 'stop_timeout'
+              ? unavailable('its command did not stop within 6 seconds after cancellation')
+              : (size ? unavailable : notRun)(
+                  `its supervisor rejected the command request (${frame.reason}${detail})`,
+                );
           } else if (
             frame.type === 'exit' &&
             Number.isInteger(frame.code) &&
@@ -608,25 +919,31 @@ export function runSupervisedCommand(options: {
             else (frame.type === 'stdout' ? output : errors).push(bytes);
           } else throw new Error();
         } catch {
-          const detail = transportError.trim();
           return unavailable(
-            `its supervisor sent an invalid response${detail ? ` (${detail})` : ''}`,
+            'its supervisor sent an invalid response',
+            started ? '' : line,
+            transportError(),
           );
         }
       }
       if (Buffer.byteLength(incoming) > 32768)
-        unavailable('its supervisor sent an invalid response');
+        unavailable(
+          'its supervisor sent an invalid response',
+          started ? '' : incoming,
+          transportError(),
+        );
     });
     child.on('close', (code) => {
       if (settled) return;
-      if (code !== 0 || !response || incoming) {
-        const detail = [code === null ? '' : `exit code ${code}`, transportError.trim()]
-          .filter(Boolean)
-          .join(': ');
-        return unavailable(
-          `its command stream closed before the command confirmed it finished${detail ? ` (${detail})` : ''}`,
+      if (code !== 0 || !response || incoming)
+        return disconnect(
+          started
+            ? 'its command stream closed before the command confirmed it finished'
+            : 'its command stream closed before the supervisor started',
+          code === null ? '' : `exit code ${code}`,
+          started ? '' : incoming,
+          transportError(),
         );
-      }
       settled = true;
       cleanup();
       const reason =
@@ -654,7 +971,6 @@ export function runSupervisedCommand(options: {
         exitCode: response.code,
       });
     });
-    child.stdin.write(request);
     if (options.signal?.aborted) cancel();
   });
 }

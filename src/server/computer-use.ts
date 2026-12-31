@@ -548,17 +548,17 @@ export function createComputerUse(
       throw new IntegrationError('This step has no checked window. Take a new snapshot.', 409);
   }
 
-  async function windowsOf(app: App, signal?: AbortSignal): Promise<App> {
+  async function windowsOf(app: App, signal?: AbortSignal, read = true): Promise<App> {
     const { windows } = await ask(
-      { op: 'windows', app: app.name, bundle: app.bundle, pid: app.pid },
+      { op: 'windows', app: app.name, bundle: app.bundle, pid: app.pid, ...(read ? { read } : {}) },
       signal,
     );
     return { ...app, windows: (windows as Window[]) ?? [] };
   }
 
-  async function windowsOrReason(app: App, signal?: AbortSignal): Promise<App> {
+  async function windowsOrReason(app: App, signal?: AbortSignal, read = true): Promise<App> {
     try {
-      return await windowsOf(app, signal);
+      return await windowsOf(app, signal, read);
     } catch (error) {
       signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : String(error);
@@ -831,7 +831,7 @@ export function createComputerUse(
       const apps = await Promise.all(
         (await running(signal)).map((app) =>
           ruleFor(app, keptOut).kind !== 'blocked' && isGranted(root, app)
-            ? windowsOrReason(app, signal)
+            ? windowsOrReason(app, signal, false)
             : app,
         ),
       );
@@ -1041,6 +1041,18 @@ export function createComputerUse(
 
   function registerRoutes(app: FastifyInstance) {
     app.get('/api/computer-use', status);
+    app.get('/api/computer-use/kept-out-names', async () => {
+      const names: Record<string, string> = {};
+      if (!desktop) return { names };
+      const signal = AbortSignal.timeout(5_000);
+      for (const bundle of (await settings()).keptOut) {
+        const found = await desktop
+          .request({ op: 'locate', bundle }, signal)
+          .catch(() => undefined);
+        if (typeof found?.name === 'string') names[bundle] = found.name;
+      }
+      return { names };
+    });
     app.patch('/api/computer-use', async (request, reply) => {
       if (!desktop) return reply.code(503).send({ error: unavailable().message });
       const input = z.object({ enabled: z.boolean() }).strict().safeParse(request.body);
@@ -1095,5 +1107,3 @@ export function createComputerUse(
     registerRoutes,
   };
 }
-
-export type ComputerUse = ReturnType<typeof createComputerUse>;

@@ -54,13 +54,21 @@ import {
   stopThread,
   submitUserMessage,
 } from './thread.ts';
-import { laterSupersedingTurnSql, reactionReplySql } from './turn-chain.ts';
+import { inChatSql, laterSupersedingTurnSql, reactionReplySql } from './turn-chain.ts';
 import { VaultError } from './vault.ts';
 import { loopbackHost } from '../shared/loopback.ts';
 import { isMessageReaction } from '../shared/emoji.ts';
 import { accessKey, registerLocalAccess } from './access.ts';
+import { registerAuditLog, type AuditLogSink } from './audit-log.ts';
 import { logFailure, withFailureLog, type FailureLogSink } from './failure-log.ts';
 import { fileBytes } from '../shared/files.ts';
+import {
+  askReasons,
+  trustErrorClasses,
+  trustFailureCodes,
+  trustRejections,
+} from '../shared/trust.ts';
+import { askReasonVersion } from './trust.ts';
 import { BrowserActionError, type BrowserViewFrame, type Computer } from '../ports/computer.ts';
 import { browserErrorMessage } from '../shared/browser-errors.ts';
 import { browserHandoffInputs } from '../shared/browser-handoff.ts';
@@ -82,7 +90,7 @@ import { validateRequestText } from './request-text.ts';
 import { confirmationChangedEvent } from './approvals.ts';
 import { createCardInteractions } from './card-interactions.ts';
 
-const messageFields = `m.id,m.role,m.text,m.bot_id AS "botId",CASE WHEN m.role='user' THEN m.display_text END AS "displayText",m.audio_caption AS "audioCaption",m.turn_id AS "turnId",m.created_at AS "createdAt",m.attachments,m.stream_id AS "streamId",m.reaction,m.assistant_reaction AS "assistantReaction",m.reply_to_message_id AS "replyToMessageId",m.suggestions,m.presentation,m.answer_choices AS "answerChoices",(${pendingAnswerChoicesSql}) AS "answerChoicesPending",
+const messageFields = `m.id,m.mentions,m.speaker_bot_id AS "speakerBotId",(SELECT b.name FROM bots b WHERE b.owner_id=m.owner_id AND b.id=m.speaker_bot_id) AS "speakerName",m.role,m.text,m.bot_id AS "botId",CASE WHEN m.role='user' THEN m.display_text END AS "displayText",m.audio_caption AS "audioCaption",m.turn_id AS "turnId",m.created_at AS "createdAt",m.attachments,m.stream_id AS "streamId",m.reaction,m.assistant_reaction AS "assistantReaction",m.reply_to_message_id AS "replyToMessageId",m.suggestions,m.presentation,m.answer_choices AS "answerChoices",(${pendingAnswerChoicesSql}) AS "answerChoicesPending",
  (m.role='user' AND (m.approval_answer IS NOT NULL OR (m.question_answer IS NOT NULL AND m.text<>'' AND jsonb_array_length(m.attachments)=0))) AS "cardAnswer",
  (m.role='user' AND m.card_choice) AS "cardChoice",
  CASE WHEN m.role='assistant' AND m.answer_choices IS NOT NULL THEN (SELECT json_build_object('answer',a.question_answer,'text',a.text) FROM messages a
@@ -102,7 +110,7 @@ const messageFields = `m.id,m.role,m.text,m.bot_id AS "botId",CASE WHEN m.role='
      AND NOT EXISTS (SELECT 1 FROM approvals a JOIN chain c ON c.id IN (a.turn_id,a.execution_turn_id)
        WHERE a.owner_id=u.owner_id AND a.status IN ('confirmed','executing','uncertain','completed'))
  )) AS "retryable",
- CASE WHEN m.role='assistant' THEN (SELECT json_build_object('id',a.id,'status',a.status,'action',a.action,'title',a.title,'decline',a.decline,'cardQuestion',a.card_question,'args',a.args,'failure',CASE WHEN a.status IN ('expired','uncertain') AND jsonb_typeof(a.result->'error')='string' THEN a.result->>'error' END,'active',u.status IN ('running','waiting'),'executionActive',e.status IN ('queued','running','waiting')) FROM approvals a
+ CASE WHEN m.role='assistant' THEN (SELECT json_build_object('id',a.id,'status',a.status,'action',a.action,'title',a.title,'decline',a.decline,'cardQuestion',a.card_question,'reason',a.details->'reason','reasonVersion',a.details->'reasonVersion','trustCheck',a.details->'trustCheck','args',a.args,'failure',CASE WHEN a.status IN ('expired','uncertain') AND jsonb_typeof(a.result->'error')='string' THEN a.result->>'error' END,'active',u.status IN ('running','waiting'),'executionActive',e.status IN ('queued','running','waiting')) FROM approvals a
    JOIN turns u ON u.id=a.turn_id AND u.owner_id=a.owner_id LEFT JOIN turns e ON e.id=a.execution_turn_id AND e.owner_id=a.owner_id
    WHERE a.confirmation_message_id=m.id AND a.owner_id=m.owner_id LIMIT 1) END AS "approval",
  CASE WHEN m.role='assistant' AND (m.answer_choices IS NOT NULL OR EXISTS (SELECT 1 FROM approvals a WHERE a.confirmation_message_id=m.id AND a.owner_id=m.owner_id))
@@ -132,8 +140,8 @@ const messageFields = `m.id,m.role,m.text,m.bot_id AS "botId",CASE WHEN m.role='
        k.source_message_id)
      WHERE k.owner_id=m.owner_id AND k.message_id=target.id LIMIT 1) END,
    json_build_object('id',target.id,'role',target.role,'text',COALESCE(m.reply_quote,''),'isQuote',m.reply_quote IS NOT NULL)) END AS "replyTo"`;
-const chatScopeSql = (bot: string) =>
-  `NOT ${reactionReplySql('m')} AND m.bot_id IS NOT DISTINCT FROM ${bot}::uuid
+const chatScopeSql = (bot: string, thread: string) =>
+  `NOT ${reactionReplySql('m')} AND ${inChatSql('m', `${bot}::uuid`, thread)}
    AND (m.bot_id IS NULL OR EXISTS (SELECT 1 FROM bots b WHERE b.id=m.bot_id AND b.owner_id=m.owner_id AND b.archived_at IS NULL))`;
 const chatMessageSql = `NOT ${reactionReplySql('m')} AND m.bot_id IS NULL`;
 const textMessageOptions = {
@@ -153,11 +161,42 @@ type ApprovalRow = {
   title?: string | null;
   decline?: string | null;
   cardQuestion?: string | null;
+  reason?: unknown;
+  reasonVersion?: unknown;
+  trustCheck?: unknown;
   active: boolean;
   executionActive: boolean | null;
   failure?: string | null;
 };
 type ChoiceAnswerRow = { answer: unknown; text: string };
+
+const askedSchema = z.object({
+  reason: z.enum(askReasons),
+  reasonVersion: z.number().int().optional().catch(undefined),
+  trustCheck: z
+    .union([
+      z.strictObject({
+        errorClass: z.enum(trustErrorClasses),
+        status: z.number().int().min(400).max(599).optional(),
+        code: z.enum(trustFailureCodes).optional(),
+      }),
+      z.strictObject({ rejection: z.enum(trustRejections) }),
+    ])
+    .optional()
+    .catch(undefined),
+});
+
+function askedView(row: ApprovalRow) {
+  const asked = askedSchema.safeParse({
+    reason: row.reason,
+    reasonVersion: row.reasonVersion ?? undefined,
+    trustCheck: row.trustCheck ?? undefined,
+  });
+  if (!asked.success) return {};
+  const { reason, reasonVersion, trustCheck } = asked.data;
+  if (reason === 'unrequested' && (reasonVersion ?? 0) < askReasonVersion) return {};
+  return { reason, ...(trustCheck ? { trustCheck } : {}) };
+}
 
 function approvalState(row: ApprovalRow): ApprovalState {
   if (row.status === 'pending') return row.active ? 'pending' : 'expired';
@@ -272,6 +311,7 @@ function messageView(row: MessageRow): Message {
             ...(approval.decline ? { decline: approval.decline } : {}),
             ...approvalContent(approval.action, approval.args),
             ...(approval.cardQuestion ? { cardQuestion: approval.cardQuestion } : {}),
+            ...askedView(approval),
           },
         }
       : {}),
@@ -288,6 +328,7 @@ function messageView(row: MessageRow): Message {
 
 export interface AppDependencies {
   accountSession?: ReturnType<typeof createAccountSession>;
+  auditLog?: AuditLogSink;
   failureLog?: FailureLogSink;
   analytics?: CaptureAnalytics;
   admission?: WorkAdmission;
@@ -386,6 +427,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     stopEventFanout();
     for (const stream of streams) stream.end();
   });
+  registerAuditLog(app, dependencies.auditLog);
   registerLocalAccess(
     app,
     port,
@@ -605,19 +647,27 @@ export async function createApp(dependencies: AppDependencies = {}) {
       .object({ q: z.string().trim().min(1).max(200), botId: z.uuid().optional() })
       .parse(request.query);
     const thread = await activeThread(pool);
+    const searched = `m.owner_id=$1 AND m.thread_id=$2 AND m.hidden_at IS NULL AND ${chatScopeSql('$4', '$2')}`;
     const { rows } = await pool.query(
-      `SELECT ${messageFields},ts_headline('english',m.text,websearch_to_tsquery('english',$3),'StartSel="", StopSel="", MaxWords=35, MinWords=15, ShortWord=0') AS snippet
-       FROM messages m LEFT JOIN messages target ON target.id=m.reply_to_message_id AND target.owner_id=m.owner_id AND target.hidden_at IS NULL
-       LEFT JOIN LATERAL (
-         SELECT jsonb_path_query_array(m.presentation,'strict $.** ? (@.type() == "object").keyvalue() ? (@.key != "version" && @.key != "type" && @.key != "id" && @.key != "artifactId" && @.key != "sectionId" && @.key != "botId" && @.key != "from" && @.key != "to" && @.key != "chart").value ? (@.type() == "string" || @.type() == "number")')
-           || jsonb_path_query_array(m.presentation,'strict $.** ? (@.type() == "array")[*] ? (@.type() == "string" || @.type() == "number")') AS content
-         WHERE m.role='assistant' AND m.presentation->>'version'='1'
-       ) visual ON true
-       WHERE m.owner_id=$1 AND m.thread_id=$2 AND m.hidden_at IS NULL AND ${chatScopeSql('$4')} AND (
-         to_tsvector('english',m.text) @@ websearch_to_tsquery('english',$3) OR strpos(lower(m.text),lower($3))>0
-         OR jsonb_to_tsvector('english',visual.content,'["string","numeric"]') @@ websearch_to_tsquery('english',$3)
-         OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(visual.content) value WHERE strpos(lower(value),lower($3))>0)
-       ) ORDER BY m.created_at DESC,m.id DESC LIMIT 50`,
+      `WITH found AS MATERIALIZED (
+         SELECT m.id FROM messages m WHERE ${searched} AND to_tsvector('english',m.text) @@ websearch_to_tsquery('english',$3)
+         ORDER BY m.created_at DESC,m.id DESC LIMIT 50),
+       hits AS MATERIALIZED (
+         SELECT m.id FROM messages m
+         LEFT JOIN LATERAL (
+           SELECT jsonb_path_query_array(m.presentation,'strict $.** ? (@.type() == "object").keyvalue() ? (@.key != "version" && @.key != "type" && @.key != "id" && @.key != "artifactId" && @.key != "sectionId" && @.key != "botId" && @.key != "from" && @.key != "to" && @.key != "chart").value ? (@.type() == "string" || @.type() == "number")')
+             || jsonb_path_query_array(m.presentation,'strict $.** ? (@.type() == "array")[*] ? (@.type() == "string" || @.type() == "number")') AS content
+           WHERE m.role='assistant' AND m.presentation->>'version'='1'
+         ) visual ON true
+         WHERE ${searched} AND (
+           m.id IN (SELECT id FROM found) OR strpos(lower(m.text),lower($3))>0
+           OR jsonb_to_tsvector('english',visual.content,'["string","numeric"]') @@ websearch_to_tsquery('english',$3)
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(visual.content) value WHERE strpos(lower(value),lower($3))>0)
+         ) ORDER BY m.created_at DESC,m.id DESC LIMIT 50)
+       SELECT ${messageFields},ts_headline('english',m.text,websearch_to_tsquery('english',$3),'StartSel="", StopSel="", MaxWords=35, MinWords=15, ShortWord=0') AS snippet
+       FROM hits JOIN messages m ON m.id=hits.id
+       LEFT JOIN messages target ON target.id=m.reply_to_message_id AND target.owner_id=m.owner_id AND target.hidden_at IS NULL
+       ORDER BY m.created_at DESC,m.id DESC`,
       [ownerId, thread.id, q, botId ?? null],
     );
     const visualTexts = rows.flatMap((row) => {
@@ -645,18 +695,31 @@ export async function createApp(dependencies: AppDependencies = {}) {
   });
   app.get('/api/messages/around/:id', async (request) => {
     const { id } = z.object({ id: z.uuid() }).parse(request.params);
-    const { botId } = z.object({ botId: z.uuid().optional() }).parse(request.query);
+    const { botId, limit } = z
+      .object({
+        botId: z.uuid().optional(),
+        limit: z.coerce.number().int().min(1).max(60).optional(),
+      })
+      .parse(request.query);
     const thread = await activeThread(pool);
+    if (limit === 1) {
+      const { rows } = await pool.query(
+        `SELECT ${messageFields} FROM messages m LEFT JOIN messages target ON target.id=m.reply_to_message_id AND target.owner_id=m.owner_id AND target.hidden_at IS NULL WHERE m.id=$1 AND m.owner_id=$2 AND m.thread_id=$3 AND m.hidden_at IS NULL AND ${chatScopeSql('$4', '$3')}`,
+        [id, ownerId, thread.id, botId ?? null],
+      );
+      if (!rows.length) throw Object.assign(new Error('Message not found.'), { statusCode: 404 });
+      return messageViews(rows);
+    }
     const hit = (
       await pool.query(
-        `SELECT m.created_at FROM messages m WHERE m.id=$1 AND m.owner_id=$2 AND m.thread_id=$3 AND m.hidden_at IS NULL AND ${chatScopeSql('$4')}`,
+        `SELECT m.created_at FROM messages m WHERE m.id=$1 AND m.owner_id=$2 AND m.thread_id=$3 AND m.hidden_at IS NULL AND ${chatScopeSql('$4', '$3')}`,
         [id, ownerId, thread.id, botId ?? null],
       )
     ).rows[0];
     if (!hit) throw Object.assign(new Error('Message not found.'), { statusCode: 404 });
     const { rows } = await pool.query(
-      `SELECT ${messageFields} FROM messages m LEFT JOIN messages target ON target.id=m.reply_to_message_id AND target.owner_id=m.owner_id AND target.hidden_at IS NULL WHERE m.owner_id=$1 AND m.thread_id=$2 AND m.hidden_at IS NULL AND ${chatScopeSql('$5')} AND m.created_at BETWEEN $3::timestamptz-interval '1 day' AND $3::timestamptz+interval '1 day' ORDER BY (m.id=$4) DESC,abs(extract(epoch FROM m.created_at-$3::timestamptz)),m.id LIMIT 60`,
-      [ownerId, thread.id, hit.created_at, id, botId ?? null],
+      `SELECT ${messageFields} FROM messages m LEFT JOIN messages target ON target.id=m.reply_to_message_id AND target.owner_id=m.owner_id AND target.hidden_at IS NULL WHERE m.owner_id=$1 AND m.thread_id=$2 AND m.hidden_at IS NULL AND ${chatScopeSql('$5', '$2')} AND m.created_at BETWEEN $3::timestamptz-interval '1 day' AND $3::timestamptz+interval '1 day' ORDER BY (m.id=$4) DESC,abs(extract(epoch FROM m.created_at-$3::timestamptz)),m.id LIMIT $6`,
+      [ownerId, thread.id, hit.created_at, id, botId ?? null, limit ?? 60],
     );
     return messageViews(rows);
   });
@@ -710,7 +773,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     const rows = await pool.query(
       `SELECT ${messageFields} FROM messages m
       LEFT JOIN messages target ON target.id=m.reply_to_message_id AND target.owner_id=m.owner_id AND target.hidden_at IS NULL
-      WHERE m.owner_id=$1 AND m.thread_id=$4 AND m.hidden_at IS NULL AND ${chatScopeSql('$5')}
+      WHERE m.owner_id=$1 AND m.thread_id=$4 AND m.hidden_at IS NULL AND ${chatScopeSql('$5', '$4')}
         AND ($2::timestamptz IS NULL
           OR ($3::uuid IS NULL AND date_trunc('milliseconds',m.created_at AT TIME ZONE 'UTC') < date_trunc('milliseconds',$2::timestamptz AT TIME ZONE 'UTC'))
           OR ($3::uuid IS NOT NULL AND (date_trunc('milliseconds',m.created_at AT TIME ZONE 'UTC'),m.id) < (date_trunc('milliseconds',$2::timestamptz AT TIME ZONE 'UTC'),$3::uuid)))
@@ -788,23 +851,18 @@ export async function createApp(dependencies: AppDependencies = {}) {
         result.code === 'not_found' ? 404 : result.code === 'invalid_option' ? 400 : 409;
       return reply.code(status).send({
         error:
-          result.code === 'expired'
-            ? 'This card option has expired.'
-            : result.code === 'closed'
-              ? 'This card is no longer open for selection.'
-              : result.code === 'invalid_option'
-                ? 'Choose an available option.'
-                : 'Interaction not found.',
+          result.code === 'closed'
+            ? 'This card is no longer open for selection.'
+            : result.code === 'invalid_option'
+              ? 'Choose an available option.'
+              : 'Interaction not found.',
         code: `interaction_${result.code}`,
         status: result.status,
       });
     }
     refresh();
     return {
-      interactionId: result.interaction.id,
       status: result.interaction.status,
-      selectedOptionIds: result.interaction.selectedOptionIds,
-      alreadySelected: result.alreadySelected,
       ...('submitted' in result ? { submitted: result.submitted } : {}),
     };
   });
@@ -831,7 +889,12 @@ export async function createApp(dependencies: AppDependencies = {}) {
     return cancelTurns(
       client,
       threadId,
-      { sessionId, withdrawRequest: true, withdrawWholeRequest: false },
+      {
+        sessionId,
+        withdrawRequest: true,
+        withdrawWholeRequest: false,
+        reason: 'question_dismissed',
+      },
       capture,
       'owner',
     );
@@ -1042,9 +1105,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     }
     refresh();
     return {
-      interactionId: result.cancelledInteraction.interaction.id,
       status: result.cancelledInteraction.interaction.status,
-      alreadyCancelled: result.cancelledInteraction.alreadyCancelled,
     };
   });
   app.post('/api/conversation/restart-context', async (request) => {
@@ -1131,6 +1192,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
       {
         channel: 'web',
         displayText: input.displayText,
+        mentions: input.mentions,
         replyToMessageId: input.replyToMessageId,
         replyQuote: input.replyQuote,
         seenMessageId: input.seenMessageId,
@@ -1178,7 +1240,9 @@ export async function createApp(dependencies: AppDependencies = {}) {
             }
           : event.type === 'trace' && event.ownerId === ownerId
             ? { type: 'trace', turnId: event.turnId }
-            : undefined;
+            : event.type === 'chrome' && event.ownerId === ownerId
+              ? { type: 'chrome' }
+              : undefined;
   const eventStreams = new Set<ServerResponse>();
   let keepalive: ReturnType<typeof setInterval> | undefined;
   const writable = (stream: ServerResponse) => !stream.destroyed && !stream.writableEnded;
@@ -1186,7 +1250,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     if (!eventStreams.size && !revision) return;
     const payload = clientEvent(event);
     if (!payload) return;
-    if (event.type !== 'trace') revision = undefined;
+    if (event.type !== 'trace' && event.type !== 'chrome') revision = undefined;
     if (!eventStreams.size) return;
     const frame = `data: ${JSON.stringify(payload)}\n\n`;
     for (const stream of eventStreams) {
@@ -1285,6 +1349,13 @@ export async function createApp(dependencies: AppDependencies = {}) {
     const versions = await artifacts.readArtifactVersions(request.params.id);
     if (!versions.length) return reply.code(404).send({ error: 'Artifact not found.' });
     return { versions };
+  });
+  app.put<{ Params: { id: string } }>('/api/artifacts/:id', async (request) => {
+    const file = await request.file();
+    if (!file) throw Object.assign(new Error('Choose a file to save.'), { statusCode: 400 });
+    const saved = await artifacts.saveArtifactVersion(request.params.id, await file.toBuffer());
+    refresh();
+    return saved;
   });
   app.delete<{ Params: { id: string } }>('/api/artifacts/:id', async (request, reply) => {
     if (!(await artifacts.deleteArtifact(request.params.id)))
@@ -1418,7 +1489,6 @@ export async function createApp(dependencies: AppDependencies = {}) {
     if (await blocked()) return reply.code(423).send({ error: paused });
     if (!screen) return reply.code(404).send({ error: 'There is no browser screen yet.' });
     const screenStatus = dependencies.computer?.screenStatus(browserId);
-    reply.header('X-Screen-State', screenStatus?.state ?? 'live');
     if (screenStatus?.capturedAt) reply.header('X-Screen-Captured-At', screenStatus.capturedAt);
     return reply.type('image/png').send(screen);
   }

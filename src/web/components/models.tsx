@@ -1,31 +1,36 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import { Autocomplete } from '@base-ui/react/autocomplete';
 import {
-  Brain,
-  Check,
-  ChevronDown,
-  CircleAlert,
-  ExternalLink,
-  FileAudio,
-  FileImage,
-  KeyRound,
-  Plus,
-  Server,
-  SlidersHorizontal,
-  UserRound,
-  Trash2,
-} from './icons';
-import type { Schedule, Task } from '../../shared/contracts';
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
+import { Autocomplete } from '@base-ui/react/autocomplete';
+import { Popover } from '@base-ui/react/popover';
+import {
+  BrainIcon,
+  CheckIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  WarningCircleIcon,
+  DotsThreeIcon,
+  ArrowSquareOutIcon,
+  EyeIcon,
+  MicrophoneIcon,
+  KeyIcon,
+  PlusIcon,
+} from '../ui/icons';
+import { iconSizes, type IconSize } from '../ui/core-icons';
 import type {
   ModelChoice,
   ModelConnection,
-  ModelLane,
   ModelProvider,
   ModelRoute,
   ModelSelection,
   ModelWorkspace,
   SignInModelProvider,
-  WorkKind,
   WorkUsage,
   WorkUsageResponse,
 } from '../../shared/models';
@@ -44,23 +49,20 @@ import {
   canReuseWorkCost,
   sumWorkUsage,
   repriceUsd,
-  routeModel,
 } from '../../shared/models';
 import { analyticsForCurrentSession } from '../lib/analytics';
 import { money } from '../lib/money';
-import { schedulesPath } from '../lib/schedule-reconciliation';
 import {
   backupTarget,
-  estimateModelChoices,
   kept,
   laneTarget,
   modelOf,
   sameModelSelection,
-  scheduleTarget,
-  taskTarget,
-  unavailableLabel,
   workUsagePath,
 } from './model-targets';
+import { routeModel } from '../../shared/models';
+import { schedulesPath } from '../lib/schedule-reconciliation';
+import type { Schedule, Task } from '../../shared/contracts';
 import {
   keyConnection,
   keySettingsReady,
@@ -73,23 +75,22 @@ import {
   type KeySettings,
 } from '../hooks/use-models';
 import { usePageData } from '../hooks/use-page-data';
-import { SearchPicker } from './search-picker';
-import { Tooltip } from './tooltip';
+import { SettingRow } from '../ui/setting-row';
+import { openWork } from '../lib/open-work';
+import { ChatBots } from '../lib/bots';
+import { ActionMenu, ActionMenuItem } from '../ui/action-menu';
+import { Tooltip } from '../ui/tooltip';
 import { useSettingsDraft } from './settings-drafts';
 import { desktopRuntimeAvailable } from '../lib/desktop';
-import {
-  AlertDialog,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  Field,
-  Input,
-  Loading,
-  Notice,
-  SearchField,
-} from './ui';
-import Select from './select';
+import { Button } from '../ui/button';
+import { AlertDialog, Dialog, DialogActions, DialogContent, DialogTitle } from '../ui/dialog';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
+import { SearchField } from '../ui/search-field';
+import Select from '../ui/select';
+import './models.css';
 
 const listsPrices = (provider: ModelProvider) =>
   provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
@@ -162,17 +163,17 @@ function offersSignIn(provider: ModelProvider) {
 
 export function ModelProviderLogo({
   provider,
-  size = 16,
+  size = 'md',
 }: {
   provider: ModelProvider;
-  size?: number;
+  size?: IconSize;
 }) {
   return (
     <span
       className="model-provider-logo"
       style={{
-        width: size,
-        height: size,
+        width: iconSizes[size],
+        height: iconSizes[size],
         maskImage: `url('/logos/${modelProviderLogos[provider] ?? 'server'}.svg')`,
       }}
       aria-hidden="true"
@@ -198,11 +199,16 @@ export function ModelKeyHelp({
       </p>
       {provider === 'google' && (
         <p className={className}>
-          Gemini 4 Argon requires paid API access. Gemini 3.8 Flash is a lower-cost option with{' '}
+          Gemini 4 Hydrogen and Gemini 3.8 Flash include{' '}
           <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noreferrer">
-            limited free access.
+            limited free access
           </a>{' '}
-          Google sign-in and AI app plans are separate from API access.
+          (with{' '}
+          <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
+            different data-use terms
+          </a>
+          ). Gemini 4 Carbon and Neon require paid API access. Google sign-in and AI app plans are
+          separate from API access.
         </p>
       )}
       {provider === 'cloudflare-workers-ai' && (
@@ -243,7 +249,7 @@ function providerDescription(provider: ModelProvider) {
         ? 'Claude Pro or Max plan through Claude Code, or an API key'
         : 'Claude with an Anthropic API key';
     case 'google':
-      return 'Gemini with an AI Studio key · Argon requires paid access';
+      return 'Gemini with an AI Studio key · Free tier available';
     case 'openrouter':
       return 'Many models with one API key';
     case 'amazon-bedrock':
@@ -273,20 +279,6 @@ function connectionName(connection: ModelConnection, short = false) {
     : `${connection.label} · ${key}`;
 }
 
-function ModelConnectionAvatar({ connection }: { connection: ModelConnection }) {
-  return (
-    <span className="model-connection-avatar" aria-hidden="true">
-      {usesServerAddress(connection.provider) ? (
-        <Server size={18} />
-      ) : connection.method === 'api_key' ? (
-        <KeyRound size={18} />
-      ) : (
-        <UserRound size={18} />
-      )}
-    </span>
-  );
-}
-
 export function CloudKeyFields({
   provider,
   value,
@@ -311,7 +303,7 @@ export function CloudKeyFields({
     return (
       <Field label="API region" hint="Match the region of your OpenAI API project.">
         <Select
-          className="input"
+          filter="regions"
           options={Object.entries(openAIRegions).map(([region, label]) => ({
             value: region,
             label,
@@ -328,7 +320,7 @@ export function CloudKeyFields({
         {workspaces.length > 0 && (
           <Field label="Workspace" hint="Choose the workspace Nod should use.">
             <Select
-              className="input"
+              filter="workspaces"
               options={workspaces.map((workspace) => ({
                 value: workspace.id,
                 label: workspace.name,
@@ -455,7 +447,7 @@ function AzureKeyFields({
       </Field>
       <Field label="Model">
         <Select
-          className="input"
+          filter="models"
           options={models.map((model) => ({ value: model.id, label: model.name }))}
           value={value.model}
           placeholder={catalog.error ? 'Models couldn’t load' : 'Choose the model it runs'}
@@ -470,167 +462,300 @@ function AzureKeyFields({
 
 type ModelPanel =
   | { type: 'providers' }
-  | { type: 'manage'; provider: ModelProvider }
+  | {
+      type: 'pricing';
+      provider: 'compatible';
+      connection: ModelConnection;
+      model: ModelChoice;
+      dirty: boolean;
+    }
   | { type: 'connect'; provider: ModelProvider; connectionId?: string };
 
-function ModelSentences() {
+const priceFields = [
+  ['input', 'Input'],
+  ['output', 'Output'],
+  ['cacheRead', 'Cache read'],
+  ['cacheWrite', 'Cache write'],
+] as const;
+
+function ModelPricingForm({
+  panel,
+  setPanel,
+  models,
+}: {
+  panel: Extract<ModelPanel, { type: 'pricing' }>;
+  setPanel(panel: ModelPanel | null): void;
+  models: ReturnType<typeof useModels>;
+}) {
+  const { connection, model } = panel;
+  const saved = model.ownerPricing;
+  const rates = typeof saved === 'object' ? saved : undefined;
+  const [mode, setMode] = useState<'automatic' | 'free' | 'custom'>(
+    rates ? 'custom' : saved === 'free' ? 'free' : 'automatic',
+  );
+  function back() {
+    models.setError('');
+    setPanel(null);
+  }
+  return (
+    <form
+      className="model-key-form"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        const input = Number(fields.get('input'));
+        const pricing =
+          mode === 'custom'
+            ? {
+                input,
+                output: Number(fields.get('output')),
+                cacheRead: Number(fields.get('cacheRead') || input),
+                cacheWrite: Number(fields.get('cacheWrite') || input),
+              }
+            : mode === 'free'
+              ? 'free'
+              : null;
+        if (
+          await models.change(`/api/models/connections/${connection.id}/pricing`, 'PUT', {
+            modelId: model.id,
+            pricing,
+          })
+        )
+          back();
+      }}
+    >
+      <Field label="Model" hint={connectionName(connection)}>
+        <Select
+          filter="models"
+          options={connection.models.map(({ id, name }) => ({ value: id, label: name }))}
+          value={model.id}
+          disabled={models.busy || panel.dirty}
+          onValueChange={(id) => {
+            const next = connection.models.find((item) => item.id === id);
+            if (next) setPanel({ ...panel, model: next });
+          }}
+        />
+      </Field>
+      <Field label="Pricing">
+        <Select
+          options={[
+            { value: 'automatic', label: 'Automatic' },
+            { value: 'free', label: 'Free / included' },
+            { value: 'custom', label: 'Custom' },
+          ]}
+          value={mode}
+          disabled={models.busy}
+          onValueChange={(value) => {
+            setMode(value);
+            setPanel({ ...panel, dirty: true });
+          }}
+        />
+      </Field>
+      {mode === 'automatic' ? (
+        <p className="model-key-note">
+          {saved
+            ? 'Remove your override and use the price Nod finds, if available.'
+            : tokenPrice(model.pricing)}
+        </p>
+      ) : mode === 'free' ? (
+        <Notice kind="info">
+          Only choose this if requests cost you nothing extra. Nod records $0, so requests won’t
+          count toward your monthly or proactive work limit. Proactive work still stops while it is
+          paused or after its limit is reached.
+        </Notice>
+      ) : (
+        <>
+          <p className="model-key-note">
+            USD per million tokens. Blank cache rates use the input rate.
+          </p>
+          <div className="model-price-fields">
+            {priceFields.map(([name, label]) => {
+              const required = name === 'input' || name === 'output';
+              return (
+                <Field key={name} label={label}>
+                  <Input
+                    type="number"
+                    name={name}
+                    min="0"
+                    step="any"
+                    required={required}
+                    defaultValue={rates?.[name]}
+                    disabled={models.busy}
+                    onChange={() => setPanel({ ...panel, dirty: true })}
+                  />
+                </Field>
+              );
+            })}
+          </div>
+        </>
+      )}
+      <DialogActions>
+        <Button type="button" variant="secondary" disabled={models.busy} onClick={back}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={models.busy || !panel.dirty}>
+          Save pricing
+        </Button>
+      </DialogActions>
+    </form>
+  );
+}
+
+const backupLabels = ['Backup', 'Second backup', 'Third backup'];
+
+function ModelChoices() {
   const models = useModels();
   const usage = usePageData<WorkUsageResponse>(workUsagePath);
-  const schedules = usePageData<Schedule[]>(schedulesPath);
-  const tasks = usePageData<Task[]>('/api/tasks');
   const data = models.data;
   if (!data) return null;
   const chat = modelOf(data, data.selection);
   const backups = data.backups ?? [];
-  const lane = (kind: ModelLane) => {
-    const value = data.routes?.[kind];
-    const light = value === 'light' && data.light && modelOf(data, data.light);
-    const own = value === 'light' ? null : kept(data, value);
-    return (
-      <>
+  const route = data.routes?.schedule;
+  const light = route === 'light' && data.light ? modelOf(data, data.light) : undefined;
+  const own = route && route !== 'light' ? kept(data, route) : null;
+  const work = usage.data;
+  return (
+    <section className="model-choices" aria-label="Your models">
+      <SettingRow
+        label="Chat"
+        description={
+          chat?.audio
+            ? `When you talk to Nod. ${chat.textModelName ? `Text support: ${chat.textModelName}` : 'Text model unavailable'}`
+            : 'When you talk to Nod'
+        }
+      >
+        <ModelPicker usage={work?.lanes.chat} />
+      </SettingRow>
+      {chat &&
+        backupLabels.slice(0, Math.min(backups.length + 1, 3)).map((label, index) => {
+          const choice = backups[index];
+          const name = choice && (modelOf(data, choice)?.name ?? 'Model unavailable');
+          return (
+            <SettingRow
+              key={label}
+              label={label}
+              description={
+                index
+                  ? 'Takes over when the backup above can’t answer'
+                  : 'Takes over when the chat model is busy or down'
+              }
+            >
+              <ModelPicker
+                target={backupTarget(data, index)}
+                value={
+                  !choice
+                    ? 'None'
+                    : choice.connectionId === data.selection?.connectionId &&
+                        choice.modelId === data.selection.modelId
+                      ? `${name} (your chat model)`
+                      : name
+                }
+              />
+            </SettingRow>
+          );
+        })}
+      <SettingRow
+        label="Schedules and tasks"
+        description={
+          light
+            ? 'Light is the smaller model from your chat model’s provider, picked by Nod. It costs much less, but reads less and flags fewer time-sensitive things.'
+            : 'Schedules, checking your apps, and the tasks Nod starts from them'
+        }
+      >
         <ModelPicker
-          appearance="statement"
-          manageConnections={false}
           target={laneTarget(
             data,
-            kind,
-            usage.data
-              ? sumWorkUsage(usage.data.lanes.schedule, usage.data.lanes.background)
-              : undefined,
+            'schedule',
+            work ? sumWorkUsage(work.lanes.schedule, work.lanes.background) : undefined,
           )}
-          label={
+          value={
             light
-              ? 'the light model'
+              ? `Light · ${light.name}`
               : own
-                ? (modelOf(data, own)?.name ?? unavailableLabel)
-                : 'the same model'
+                ? (modelOf(data, own)?.name ?? 'Model unavailable')
+                : 'Same as chat'
           }
         />
-        {light ? `, ${light.name}` : ''}
-      </>
-    );
-  };
-  const ownSchedules = (schedules.data ?? []).filter(
-    (schedule) =>
-      kept(data, schedule.model) &&
-      !sameModelSelection(
-        routeModel(data, 'schedule', { schedule: schedule.model })?.selection,
-        routeModel(data, 'schedule')?.selection,
-      ),
-  );
-  const ownTasks = (tasks.data ?? []).filter(
-    (task): task is Task & { work: WorkKind } =>
-      Boolean(task.work && kept(data, task.model)) &&
-      !task.closedAt &&
-      !sameModelSelection(
-        task.model,
-        routeModel(data, task.work!, { schedule: task.scheduleModel })?.selection,
-      ),
-  );
-  const work = usage.data;
-  const price =
-    work &&
-    estimateModelChoices(data, [
-      { usage: work.lanes.chat, model: data.selection },
-      { usage: work.lanes.schedule, model: routeModel(data, 'schedule')?.selection },
-      { usage: work.lanes.background, model: routeModel(data, 'background')?.selection },
-      ...(work.own ?? []).map(({ kind, task, schedule, ...ownUsage }) => ({
-        usage: ownUsage,
-        model: routeModel(data, kind, { task, schedule })?.selection,
-      })),
-    ]);
-  return (
-    <section className="model-current-section" aria-label="Your models">
-      <div className="statement-summary model-sentences">
-        <p>
-          When you talk to Nod, it uses{' '}
-          <ModelPicker
-            appearance="statement"
-            manageConnections={false}
-            usage={work?.lanes.chat}
-            label={chat?.name ?? 'no model yet'}
-          />
-          .
-        </p>
-        {chat && (
-          <p>
-            If it’s busy or unavailable, Nod tries{' '}
-            {backups.length
-              ? backups.map((choice, index) => (
-                  <Fragment key={index}>
-                    {index ? ', then ' : ''}
-                    <ModelPicker
-                      appearance="statement"
-                      manageConnections={false}
-                      target={backupTarget(data, index)}
-                      label={`${modelOf(data, choice)?.name ?? unavailableLabel}${
-                        choice.connectionId === data.selection?.connectionId &&
-                        choice.modelId === data.selection?.modelId
-                          ? ' (already your chat model)'
-                          : ''
-                      }`}
-                    />
-                  </Fragment>
-                ))
-              : 'no other model'}
-            .
-          </p>
-        )}
-        <p>Schedules and work Nod starts on its own use {lane('schedule')}.</p>
-        {ownSchedules.map((schedule) => (
-          <p key={schedule.id}>
-            {schedule.title} uses{' '}
-            <ModelPicker
-              appearance="statement"
-              manageConnections={false}
-              target={scheduleTarget(data, schedule, work?.schedules[schedule.id])}
-              label={modelOf(data, schedule.model)?.name ?? unavailableLabel}
-            />
-            .
-          </p>
-        ))}
-        {ownTasks.map((task) => (
-          <p key={task.id}>
-            {task.title} uses{' '}
-            <ModelPicker
-              appearance="statement"
-              manageConnections={false}
-              target={taskTarget(data, task, work?.tasks[task.id])}
-              label={modelOf(data, task.model)?.name ?? unavailableLabel}
-            />
-            .
-          </p>
-        ))}
-      </div>
-      {chat && backups.length < 3 && (
-        <p className="model-sentences-note">
-          <ModelPicker
-            appearance="statement"
-            manageConnections={false}
-            target={backupTarget(data, backups.length)}
-            label="Add a backup model"
-          />
-        </p>
-      )}
-      {chat?.audio && (
-        <p className="model-sentences-note">
-          {chat.textModelName ? `Text support: ${chat.textModelName}` : 'Text model unavailable'}
-        </p>
-      )}
-      {price && price.recorded > 0 && (
-        <p className="model-sentences-note" role="status">
-          {price.unpriced.length
-            ? `Work on ${price.unpriced.join(' and ')} has no price in Nod.`
-            : Math.abs(price.projected - price.recorded) >= 0.01
-              ? `With these choices, the last 30 days would have cost about ${money(price.projected)} instead of ${money(price.recorded)}.`
-              : `Last 30 days: ${money(price.recorded)}.`}
-        </p>
-      )}
+      </SettingRow>
     </section>
   );
 }
 
-export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean): void } = {}) {
+function ModelOverrides() {
+  const models = useModels();
+  const schedules = usePageData<Schedule[]>(schedulesPath);
+  const tasks = usePageData<Task[]>('/api/tasks');
+  const bots = useContext(ChatBots);
+  const data = models.data;
+  if (!data) return null;
+  const botModel = (id?: string | null) =>
+    kept(data, id ? bots.find((bot) => bot.id === id)?.model : undefined) ?? undefined;
+  const rows = [
+    ...(schedules.data ?? [])
+      .filter(
+        (schedule) =>
+          kept(data, schedule.model) &&
+          !sameModelSelection(
+            schedule.model,
+            routeModel(data, 'schedule', { task: botModel(schedule.botId) })?.selection,
+          ),
+      )
+      .map((schedule) => ({
+        id: schedule.id,
+        title: schedule.title,
+        kind: 'schedule' as const,
+        botId: schedule.botId,
+        model: schedule.model,
+      })),
+    ...(tasks.data ?? [])
+      .filter(
+        (task) =>
+          Boolean(task.work && kept(data, task.model)) &&
+          !task.closedAt &&
+          !sameModelSelection(
+            task.model,
+            routeModel(data, task.work!, {
+              task: task.scheduleModel ? undefined : botModel(task.botId),
+              schedule: task.scheduleModel,
+            })?.selection,
+          ),
+      )
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        kind: 'task' as const,
+        botId: task.botId,
+        model: task.model,
+      })),
+  ];
+  if (!rows.length) return null;
+  return (
+    <section className="model-overrides" aria-labelledby="model-overrides-heading">
+      <div className="model-section-heading">
+        <h3 id="model-overrides-heading">Schedule and task overrides</h3>
+      </div>
+      {rows.map((row) => (
+        <SettingRow
+          key={row.id}
+          label={row.title}
+          description={row.kind === 'task' ? 'Task' : 'Schedule'}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={`Open ${row.title}: ${modelOf(data, row.model)?.name ?? 'Model unavailable'}`}
+            onClick={() => openWork(row.kind, row.id, row.botId)}
+          >
+            {modelOf(data, row.model)?.name ?? 'Model unavailable'}
+            <CaretRightIcon size="sm" aria-hidden="true" />
+          </Button>
+        </SettingRow>
+      ))}
+    </section>
+  );
+}
+
+export function ModelSettings() {
   const models = useModels();
   const keyErrorId = useId();
   const [panel, setPanel] = useState<ModelPanel | null>(null);
@@ -642,7 +767,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   const [discard, setDiscard] = useState(false);
   const [callback, setCallback] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
-  const manageAdd = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const flow = useModelSignIn(models, () => {
     resetForm(false);
     setPanel(null);
@@ -650,11 +775,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   const keyProvider = panel?.type === 'connect' ? panel.provider : null;
   const busy = models.busy || flow.pending || !!flow.signIn;
   const formDirty = Boolean(
+    (panel?.type === 'pricing' && panel.dirty) ||
     key.trim() ||
     (url.trim() && url.trim() !== localServerAddress) ||
     Object.values(settings).some((value) => value.trim()),
   );
-  const dirty = busy || formDirty;
   const keyFormatError = keyProvider && key ? modelKeyError(keyProvider, key) : undefined;
   const keySubmissionError = ['/api/models/keys', '/api/models/endpoints'].includes(
     models.errorPath ?? '',
@@ -719,10 +844,6 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
     discard: closePanel,
   });
   useEffect(() => {
-    onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
-  useEffect(() => {
     if (!panel) return;
     const frame = requestAnimationFrame(() => {
       const dialog = document.getElementById(`${keyErrorId}-dialog`);
@@ -755,45 +876,53 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
     setKeyForm(!offersSignIn(provider));
     setPanel({ type: 'connect', provider, connectionId });
   }
-  const manageRefreshShown =
-    panel?.type === 'manage' &&
-    Boolean(models.error) &&
+  const panelProvider = panel && 'provider' in panel ? panel.provider : null;
+  const refreshShown =
+    !panel &&
     connections.some(
       (connection) =>
-        connection.provider === panel.provider &&
         models.errorPath === `/api/models/connections/${connection.id}/refresh` &&
         connection.issue?.reason === models.error,
     );
-  const panelProvider = panel && 'provider' in panel ? panel.provider : null;
   return (
     <div className="model-settings">
-      {available && <ModelSentences />}
+      {available && <ModelChoices />}
+      {available && <ModelOverrides />}
       <div className="model-section-heading">
-        <h3>{connections.length ? 'Connections' : 'Connect a model'}</h3>
-        {!!connections.length && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setProviderSearch('');
-              setPanel({ type: 'providers' });
-              models.setError('');
-            }}
-          >
-            <Plus size={16} />
-            Add
-          </Button>
-        )}
+        <h3>Providers</h3>
+        <Button
+          ref={addButton}
+          type="button"
+          variant="secondary"
+          disabled={busy}
+          onClick={(event) => {
+            trigger.current = event.currentTarget;
+            setProviderSearch('');
+            setPanel({ type: 'providers' });
+            models.setError('');
+          }}
+        >
+          Add
+        </Button>
       </div>
       <div className="model-services">
         {providers.map((provider) => {
           const accounts = connections.filter((connection) => connection.provider === provider);
           const attention = accounts.some(connectionNeedsAttention);
+          const reasons = accounts.flatMap((connection) =>
+            connection.issue?.reason
+              ? [
+                  {
+                    id: connection.id,
+                    account: accounts.length > 1 ? connectionName(connection) : undefined,
+                    reason: connection.issue.reason,
+                  },
+                ]
+              : [],
+          );
           return (
             <div className="model-service" key={provider}>
-              <ModelProviderLogo provider={provider} size={24} />
+              <ModelProviderLogo provider={provider} size="lg" />
               <div className="model-service-identity">
                 <strong>{modelProviderNames[provider]}</strong>
                 <span>
@@ -801,48 +930,147 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                     ? connectionName(accounts[0]!, true)
                     : `${accounts.length} connections`}
                 </span>
-                {attention && (
-                  <span className="model-service-attention">
-                    <CircleAlert size={12} aria-hidden="true" />
-                    Needs attention
-                  </span>
-                )}
+                {reasons.map(({ id, account, reason }) => {
+                  const failure = describeModelFailure(reason);
+                  return (
+                    <div className="model-connection-meta reconnect" key={id}>
+                      {account && <strong>{account}: </strong>}
+                      {failure ? <ModelFailureInline failure={failure} /> : reason}
+                    </div>
+                  );
+                })}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={`Manage ${modelProviderNames[provider]}`}
-                onClick={(event) => {
-                  trigger.current = event.currentTarget;
-                  models.setError('');
-                  setPanel({ type: 'manage', provider });
-                }}
+              <span className="model-service-status" data-attention={attention || undefined}>
+                {attention ? (
+                  <WarningCircleIcon size="sm" aria-hidden="true" />
+                ) : (
+                  <span className="model-service-dot" aria-hidden="true" />
+                )}
+                {attention ? 'Needs attention' : 'Connected'}
+              </span>
+              <ActionMenu
+                label={`Manage ${modelProviderNames[provider]}`}
+                trigger={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    square
+                    title="Manage"
+                    onClick={(event) => {
+                      trigger.current = event.currentTarget;
+                      models.setError('');
+                    }}
+                  >
+                    <DotsThreeIcon aria-hidden="true" />
+                  </Button>
+                }
               >
-                Manage
-              </Button>
+                {accounts.flatMap((connection) => {
+                  const account = accounts.length > 1 ? connectionName(connection) : undefined;
+                  const actions: Array<{
+                    label: string;
+                    note?: string;
+                    destructive?: boolean;
+                    disabled?: boolean;
+                    run?(): void;
+                  }> = [];
+                  if (connection.status === 'reconnect' && !connection.managed)
+                    actions.push({
+                      label:
+                        connection.method !== 'api_key'
+                          ? 'Reconnect'
+                          : usesServerAddress(connection.provider)
+                            ? 'Add server'
+                            : 'Add key',
+                      run: () =>
+                        startConnection(
+                          connection.provider,
+                          connection.method !== 'api_key' ? connection.id : undefined,
+                        ),
+                    });
+                  if (
+                    connection.status === 'connected' ||
+                    connection.status === 'loading' ||
+                    (connection.managed && connection.status === 'reconnect')
+                  )
+                    actions.push({
+                      label:
+                        connection.status === 'connected'
+                          ? 'Reload models'
+                          : connection.status === 'loading'
+                            ? 'Load models'
+                            : 'Try again',
+                      run: () =>
+                        void models.change(
+                          `/api/models/connections/${connection.id}/refresh`,
+                          'POST',
+                        ),
+                    });
+                  if (
+                    connection.provider === 'compatible' &&
+                    connection.status === 'connected' &&
+                    connection.models.length > 0
+                  )
+                    actions.push({
+                      label: 'Pricing',
+                      run: () => {
+                        const selected =
+                          data.selection?.connectionId === connection.id
+                            ? connection.models.find((item) => item.id === data.selection?.modelId)
+                            : undefined;
+                        setPanel({
+                          type: 'pricing',
+                          provider: 'compatible',
+                          connection,
+                          model: selected ?? connection.models[0]!,
+                          dirty: false,
+                        });
+                      },
+                    });
+                  actions.push(
+                    connection.managed
+                      ? {
+                          label: 'Remove',
+                          note: `Delete ${serverSetting(connection.provider)} in server settings`,
+                          disabled: true,
+                        }
+                      : {
+                          label: 'Remove',
+                          destructive: true,
+                          run: () =>
+                            void models
+                              .change(`/api/models/connections/${connection.id}`, 'DELETE')
+                              .then((removed) => {
+                                if (removed) addButton.current?.focus();
+                              }),
+                        },
+                  );
+                  return actions.map((action) => (
+                    <ActionMenuItem
+                      key={`${connection.id}-${action.label}`}
+                      destructive={action.destructive}
+                      disabled={action.disabled || busy}
+                      label={action.label}
+                      onClick={action.run}
+                    >
+                      <span>
+                        {action.label}
+                        {(action.note ?? account) && <small>{action.note ?? account}</small>}
+                      </span>
+                    </ActionMenuItem>
+                  ));
+                })}
+              </ActionMenu>
             </div>
           );
         })}
       </div>
       {!connections.length && (
-        <div className="model-empty-state">
-          <p>Use your plan, an API key or your own model server.</p>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setProviderSearch('');
-              setPanel({ type: 'providers' });
-            }}
-          >
-            <Plus size={16} />
-            Add connection
-          </Button>
-        </div>
+        <p className="model-empty-state">
+          No providers yet. Use your plan, an API key or your own model server.
+        </p>
       )}
-      {!panel && models.error && <Notice>{models.error}</Notice>}
+      {!panel && models.error && !refreshShown && <Notice>{models.error}</Notice>}
       <Dialog
         open={!!panel}
         onOpenChange={(open) => {
@@ -857,14 +1085,16 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           finalFocus={() => (trigger.current?.isConnected ? trigger.current : false)}
         >
           <DialogTitle tabIndex={-1} className="model-dialog-title">
-            {panelProvider && <ModelProviderLogo provider={panelProvider} size={24} />}
+            {panelProvider && <ModelProviderLogo provider={panelProvider} size="lg" />}
             {panel?.type === 'providers'
-              ? 'Add connection'
+              ? 'Add provider'
               : panel?.type === 'connect'
                 ? `Connect ${modelProviderNames[panel.provider]}`
-                : panelProvider
-                  ? modelProviderNames[panelProvider]
-                  : 'Connections'}
+                : panel?.type === 'pricing'
+                  ? 'Model pricing'
+                  : panelProvider
+                    ? modelProviderNames[panelProvider]
+                    : 'Providers'}
           </DialogTitle>
           {panel?.type === 'providers' && (
             <>
@@ -883,12 +1113,12 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                     key={provider}
                     onClick={() => startConnection(provider)}
                   >
-                    <ModelProviderLogo provider={provider} size={22} />
+                    <ModelProviderLogo provider={provider} size="md" />
                     <span>
                       <strong>{modelProviderNames[provider]}</strong>
                       <span>{providerDescription(provider)}</span>
                     </span>
-                    <Plus size={16} />
+                    <PlusIcon />
                   </button>
                 ))}
                 {!listedProviders.length && (
@@ -899,153 +1129,13 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
               </div>
             </>
           )}
-          {panel?.type === 'manage' && (
-            <>
-              <div className="model-accounts">
-                {connections
-                  .filter((connection) => connection.provider === panel.provider)
-                  .map((connection) => (
-                    <div className="model-connection" key={connection.id}>
-                      <div className="model-connection-label">
-                        <ModelConnectionAvatar connection={connection} />
-                        <div className="model-connection-identity">
-                          <strong>{connectionName(connection, true)}</strong>
-                          <span
-                            className={`model-connection-meta ${connection.issue ? 'reconnect' : connection.status}`}
-                          >
-                            {connection.managed
-                              ? 'Server settings'
-                              : connection.method === 'subscription'
-                                ? modelSource(connection)
-                                : connection.method === 'oauth'
-                                  ? 'Connected with sign-in'
-                                  : usesServerAddress(connection.provider)
-                                    ? 'Model server'
-                                    : 'API key'}
-                            {connection.status === 'reconnect'
-                              ? ' · Needs attention'
-                              : connection.issue
-                                ? ' · Last request failed'
-                                : connection.status === 'loading'
-                                  ? ' · Models not loaded'
-                                  : ''}
-                          </span>
-                          {connection.issue?.reason &&
-                            (() => {
-                              const failure = describeModelFailure(connection.issue.reason);
-                              return failure ? (
-                                <div className="model-connection-meta reconnect">
-                                  <ModelFailureInline failure={failure} />
-                                </div>
-                              ) : (
-                                <span className="model-connection-meta reconnect">
-                                  {connection.issue.reason}
-                                </span>
-                              );
-                            })()}
-                          {connection.managed && (
-                            <span className="model-connection-meta">
-                              To remove it, delete <code>{serverSetting(connection.provider)}</code>{' '}
-                              from the server settings, then apply the change.
-                            </span>
-                          )}
-                          {data.selection?.connectionId === connection.id && (
-                            <span className="model-connection-meta model-connection-selected">
-                              Current model:{' '}
-                              {connection.models.find(
-                                (model) => model.id === data.selection?.modelId,
-                              )?.name ?? data.selection.modelId}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="model-service-actions">
-                        {data.selection?.connectionId === connection.id && available && (
-                          <ModelPicker
-                            appearance="quiet"
-                            label="Change model"
-                            manageConnections={false}
-                          />
-                        )}
-                        {connection.status === 'reconnect' && !connection.managed && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              startConnection(
-                                connection.provider,
-                                connection.method !== 'api_key' ? connection.id : undefined,
-                              )
-                            }
-                          >
-                            {connection.method !== 'api_key'
-                              ? 'Reconnect'
-                              : usesServerAddress(connection.provider)
-                                ? 'Add server'
-                                : 'Add key'}
-                          </Button>
-                        )}
-                        {(connection.status === 'connected' ||
-                          connection.status === 'loading' ||
-                          (connection.managed && connection.status === 'reconnect')) && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void models.change(
-                                `/api/models/connections/${connection.id}/refresh`,
-                                'POST',
-                              )
-                            }
-                          >
-                            {connection.status === 'connected'
-                              ? 'Reload models'
-                              : connection.status === 'loading'
-                                ? 'Load models'
-                                : 'Try again'}
-                          </Button>
-                        )}
-                        {!connection.managed && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            title="Remove connection"
-                            aria-label={`Remove ${connectionName(connection)}`}
-                            disabled={busy}
-                            onClick={() =>
-                              void models
-                                .change(`/api/models/connections/${connection.id}`, 'DELETE')
-                                .then((saved) => {
-                                  if (saved) manageAdd.current?.focus();
-                                })
-                            }
-                          >
-                            <Trash2 size={16} />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-              <div className="model-dialog-actions">
-                <Button
-                  ref={manageAdd}
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => startConnection(panel.provider)}
-                >
-                  <Plus size={16} />
-                  Add connection
-                </Button>
-              </div>
-            </>
+          {panel?.type === 'pricing' && (
+            <ModelPricingForm
+              key={panel.model.id}
+              panel={panel}
+              setPanel={setPanel}
+              models={models}
+            />
           )}
           {panel?.type === 'connect' && !flow.signIn && (
             <>
@@ -1073,7 +1163,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                     disabled={busy}
                     onClick={() => setKeyForm(true)}
                   >
-                    <KeyRound size={16} />
+                    <KeyIcon />
                     Use an API key
                   </Button>
                 </div>
@@ -1150,7 +1240,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                       reliably.
                     </p>
                   )}
-                  <div className="model-dialog-actions">
+                  <DialogActions>
                     <Button type="button" variant="ghost" disabled={busy} onClick={closePanel}>
                       Cancel
                     </Button>
@@ -1161,7 +1251,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                           ? 'Save key'
                           : 'Connect'}
                     </Button>
-                  </div>
+                  </DialogActions>
                 </form>
               )}
             </>
@@ -1175,15 +1265,14 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
               </p>
               <div className="model-service-actions">
                 {flow.signIn.url && (
-                  <Button type="button" variant="secondary" size="sm" onClick={flow.reopen}>
+                  <Button type="button" variant="secondary" onClick={flow.reopen}>
                     Open sign-in
-                    <ExternalLink size={16} />
+                    <ArrowSquareOutIcon />
                   </Button>
                 )}
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
                   disabled={flow.pending || models.busy}
                   onClick={() =>
                     void flow.cancel().then((done) => {
@@ -1213,7 +1302,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                         type="url"
                       />
                     </Field>
-                    <Button type="submit" size="sm" disabled={models.busy || !callback.trim()}>
+                    <Button type="submit" disabled={models.busy || !callback.trim()}>
                       Complete sign-in
                     </Button>
                   </form>
@@ -1221,25 +1310,27 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
               )}
             </div>
           )}
-          {models.error &&
-            !(panel?.type === 'connect' && keyForm && !flow.signIn && keyError) &&
-            !manageRefreshShown && <Notice>{models.error}</Notice>}
+          {models.error && !(panel?.type === 'connect' && keyForm && !flow.signIn && keyError) && (
+            <Notice>{models.error}</Notice>
+          )}
         </DialogContent>
       </Dialog>
       <AlertDialog open={discard} onOpenChange={setDiscard}>
         <DialogContent aria-describedby={`${keyErrorId}-discard`} className="model-discard-dialog">
-          <DialogTitle>Discard connection details?</DialogTitle>
+          <DialogTitle>
+            {panel?.type === 'pricing' ? 'Discard pricing changes?' : 'Discard connection details?'}
+          </DialogTitle>
           <p id={`${keyErrorId}-discard`} className="model-intro">
             These details haven’t been saved.
           </p>
-          <div className="model-dialog-actions">
+          <DialogActions>
             <Button type="button" variant="secondary" onClick={() => setDiscard(false)}>
               Keep editing
             </Button>
             <Button type="button" onClick={closePanel}>
               Discard
             </Button>
-          </div>
+          </DialogActions>
         </DialogContent>
       </AlertDialog>
     </div>
@@ -1259,7 +1350,7 @@ function tokenPrice(pricing: ModelChoice['pricing']) {
     ? 'Price varies'
     : !pricing
       ? 'Price unavailable'
-      : pricing.input === 0 && pricing.output === 0
+      : pricing.input === 0 && pricing.output === 0 && !pricing.cacheRead && !pricing.cacheWrite
         ? 'Free tokens'
         : `${modelPrice.format(pricing.input)} in · ${modelPrice.format(pricing.output)} out / 1M`;
 }
@@ -1272,22 +1363,74 @@ export function workPrice(usage: WorkUsage | undefined, model: ModelChoice | und
   return value === null ? 'No price' : `≈ ${money(value)}`;
 }
 
+type ModelInfo = {
+  price?: string | null;
+  priceNote?: string;
+  capabilities: string[];
+  notes: string[];
+};
+
+const narrowPicker = '(max-width: 720px), (hover: none)';
+const pickerWidth = 320;
+const detailsRoom = 252;
+
+function useNarrowPicker() {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(narrowPicker).matches);
+  useEffect(() => {
+    const query = window.matchMedia(narrowPicker);
+    const update = () => setNarrow(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return narrow;
+}
+
+function modelNotes(source: ModelConnection, item: ModelChoice) {
+  return [
+    source.provider === 'google' &&
+      (item.id === 'gemini-4-carbon' || item.id === 'gemini-4-neon') &&
+      'Requires paid API access',
+    source.provider === 'google' &&
+      item.id === 'gemini-4-hydrogen' &&
+      'Limited free access available',
+    source.provider === 'google' &&
+      item.id === 'gemini-3.8-flash' &&
+      'Lower cost · Limited free access',
+    item.audio &&
+      (item.textModelName ? `Text support: ${item.textModelName}` : 'Text model unavailable'),
+  ].filter((note): note is string => Boolean(note));
+}
+
+function modelCapabilities(item: ModelChoice) {
+  return [
+    item.images && { label: 'Reads images', icon: <EyeIcon size="sm" /> },
+    item.audio && { label: 'Audio input', icon: <MicrophoneIcon size="sm" /> },
+    item.efforts.some((effort) => effort !== 'off') && {
+      label: 'Extra thinking',
+      icon: <BrainIcon size="sm" />,
+    },
+  ].filter((capability) => !!capability);
+}
+
 export function ModelPicker({
-  manageConnections = true,
   surface = 'settings',
   label,
   target,
   usage: chatUsage,
   appearance = 'button',
+  value,
 }: {
-  manageConnections?: boolean;
   surface?: 'settings' | 'onboarding';
   label?: string;
   target?: ModelTarget;
   usage?: WorkUsage;
-  appearance?: 'button' | 'statement' | 'quiet';
+  appearance?: 'button' | 'quiet';
+  value?: string;
 }) {
   const models = useModels();
+  const narrowScreen = useNarrowPicker();
+  const [cramped, setCramped] = useState(false);
+  const narrow = narrowScreen || cramped;
   const [saving, setSaving] = useState(false);
   const [targetError, setTargetError] = useState('');
   const busy = models.busy || saving;
@@ -1296,11 +1439,15 @@ export function ModelPicker({
   const [open, setOpen] = useState(false);
   const [manage, setManage] = useState(false);
   const [search, setSearch] = useState('');
-  const [provider, setProvider] = useState('all');
+  const [highlighted, setHighlighted] = useState<string>();
+  const [panel, setPanel] = useState<{ top: number; side: 'left' | 'right' } | null>(null);
+  const [scrolled, setScrolled] = useState(0);
   const [height, setHeight] = useState(300);
   const trigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const selected = target
     ? target.value && target.value !== 'light'
       ? target.value
@@ -1331,14 +1478,12 @@ export function ModelPicker({
   const canChoose = available.length > 0;
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const choices = available
-    .filter(
-      ({ source, item }) =>
-        (provider === 'all' || source.provider === provider) &&
-        words.every((word) =>
-          `${item.name} ${item.id} ${source.label} ${source.keyEnding ?? ''} ${modelProviderNames[source.provider]} ${modelSource(source)}`
-            .toLowerCase()
-            .includes(word),
-        ),
+    .filter(({ source, item }) =>
+      words.every((word) =>
+        `${item.name} ${item.id} ${source.label} ${source.keyEnding ?? ''} ${modelProviderNames[source.provider]} ${modelSource(source)}`
+          .toLowerCase()
+          .includes(word),
+      ),
     )
     .sort(
       (a, b) =>
@@ -1354,7 +1499,7 @@ export function ModelPicker({
     .flatMap((group) => group.choices)
     .filter(({ item }) => !item.audio || item.textModelName);
   const leading =
-    target && !words.length && provider === 'all'
+    target && !words.length
       ? target.defaults.map((item) => ({ ...item, key: item.value ?? 'same' }))
       : [];
   const enabledKeys = [...leading.map(({ key }) => key), ...enabled.map(({ key }) => key)];
@@ -1374,9 +1519,68 @@ export function ModelPicker({
       model: source?.models.find((item) => item.id === choice?.modelId),
     };
   };
+  const info = new Map<string, ModelInfo>();
+  for (const item of leading) {
+    const { model: chosen } = describe(item.model);
+    info.set(item.key, {
+      price: workPrice(usage, chosen),
+      priceNote: 'Last 30 days of this work',
+      capabilities: chosen ? modelCapabilities(chosen).map((capability) => capability.label) : [],
+      notes: [],
+    });
+  }
+  for (const { source, item, key } of choices)
+    info.set(key, {
+      price: pricedUsage
+        ? workPrice(usage, item)
+        : target || item.ownerPricing || listsPrices(source.provider)
+          ? tokenPrice(item.pricing)
+          : null,
+      priceNote: pricedUsage
+        ? 'Last 30 days of this work'
+        : item.ownerPricing
+          ? 'Prices you set, in USD'
+          : listsPrices(source.provider)
+            ? 'Router price in USD; rates can vary'
+            : 'USD per million tokens',
+      capabilities: modelCapabilities(item).map((capability) => capability.label),
+      notes: modelNotes(source, item),
+    });
+  const shownKey = highlighted ?? '';
+  const found = !narrow && open ? info.get(shownKey) : undefined;
+  const shownInfo =
+    found && (found.price || found.capabilities.length || found.notes.length) ? found : undefined;
   useEffect(() => {
     if (results.current) results.current.scrollTop = 0;
-  }, [search, provider, open]);
+  }, [search, open]);
+  const hasInfo = Boolean(shownInfo);
+  useLayoutEffect(() => {
+    const place = () => {
+      if (!hasInfo || !popup.current || !results.current) return null;
+      const row = popup.current.querySelector(`[data-model-key="${CSS.escape(shownKey)}"]`);
+      if (!row) return null;
+      const box = popup.current.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const list = results.current.getBoundingClientRect();
+      if (rowBox.bottom <= list.top || rowBox.top >= list.bottom) return null;
+      const panelHeight = panelRef.current?.offsetHeight ?? 0;
+      const width = (panelRef.current?.offsetWidth ?? 248) + 20;
+      return {
+        top: Math.round(
+          Math.max(
+            0,
+            Math.min(rowBox.top - box.top - 8, window.innerHeight - box.top - panelHeight - 12),
+          ),
+        ),
+        side:
+          box.left >= width || window.innerWidth - box.right < width
+            ? ('left' as const)
+            : ('right' as const),
+      };
+    };
+    const next = place();
+    setPanel((last) => (last?.top === next?.top && last?.side === next?.side ? last : next));
+  }, [hasInfo, shownKey, scrolled, search, open]);
   async function choose(key: string) {
     if (busy) return;
     if (target) {
@@ -1412,10 +1616,17 @@ export function ModelPicker({
     } else capture('ui_error', { area: 'models', action: 'save' });
   }
   let optionIndex = 0;
+  const changeOpen = (value: boolean) => {
+    if (!busy) setOpen(value);
+  };
   const openPicker = () => {
+    if (open) return changeOpen(false);
+    const anchor = trigger.current?.getBoundingClientRect();
+    const right = Math.min(window.innerWidth - 12, Math.max(anchor?.right ?? 0, pickerWidth + 12));
+    setCramped(right - pickerWidth < detailsRoom && window.innerWidth - right < detailsRoom);
     setTargetError('');
     setSearch('');
-    setProvider('all');
+    setHighlighted(undefined);
     models.setError('');
     setHeight(
       Math.min(
@@ -1428,10 +1639,17 @@ export function ModelPicker({
     );
     canChoose ? setOpen(true) : setManage(true);
   };
-  const modelLabel = model ? `${model.name}, ${sourceDescription}` : 'not available';
+  const shown = value ?? model?.name;
+  const modelLabel = shown
+    ? [shown, model && shown !== model.name ? model.name : undefined, sourceDescription]
+        .filter(Boolean)
+        .join(', ')
+    : 'not available';
+  const title = target?.title ?? 'Choose a model';
+  const hint = target ? 'Applies from the next run.' : 'Applies to your next message.';
   const triggerLabel = [
     label && label !== model?.name ? label : undefined,
-    target || model
+    target || shown
       ? `${target?.title ?? 'Choose model'}: ${modelLabel}`
       : canChoose
         ? 'Choose a model'
@@ -1442,317 +1660,293 @@ export function ModelPicker({
   const triggerTitle = model
     ? `${model.name} · ${sourceDescription}${model.audio ? ` · ${model.textModelName ? `Text support: ${model.textModelName}` : 'Text model unavailable'}` : ''}`
     : undefined;
-  const Wrapper = appearance === 'statement' ? 'span' : 'div';
-  return (
-    <Wrapper
-      className={appearance === 'statement' ? 'model-picker model-picker-inline' : 'model-picker'}
+  const picker = (
+    <Autocomplete.Root
+      inline
+      open={open}
+      filter={null}
+      value={search}
+      onValueChange={setSearch}
+      onItemHighlighted={(key) => setHighlighted(typeof key === 'string' ? key : undefined)}
     >
-      {appearance === 'statement' ? (
-        <button
-          ref={trigger}
-          type="button"
-          className="statement-value"
-          disabled={models.loading}
-          onClick={openPicker}
-          aria-label={triggerLabel}
-          title={triggerTitle}
-        >
-          {label ?? model?.name ?? 'Choose a model'}
-        </button>
+      <Autocomplete.Input
+        ref={searchInput}
+        render={
+          <SearchField variant={narrow ? undefined : 'ghost'} onClear={() => setSearch('')} />
+        }
+        placeholder="Search models or accounts"
+        aria-label="Search models or accounts"
+        onKeyDown={(event) => {
+          if (
+            event.key !== 'Enter' ||
+            event.nativeEvent.isComposing ||
+            event.currentTarget.hasAttribute('aria-activedescendant')
+          )
+            return;
+          event.preventDefault();
+          event.preventBaseUIHandler();
+          const key = enabledKeys.includes(selectedKey) ? selectedKey : enabledKeys[0];
+          if (key) void choose(key);
+        }}
+      />
+      <div
+        ref={results}
+        className="model-options"
+        aria-busy={busy}
+        style={{ '--model-results-height': `${height}px` } as CSSProperties}
+        onScroll={() => {
+          if (hasInfo) setScrolled((count) => count + 1);
+        }}
+      >
+        {(!!leading.length || !!groups.length) && (
+          <Autocomplete.List aria-label="Available models">
+            {!!leading.length && (
+              <Autocomplete.Group className="model-option-group" aria-label="Defaults">
+                {leading.map((item) => {
+                  const { source, model: chosen } = describe(item.model);
+                  const price = workPrice(usage, chosen);
+                  return (
+                    <Autocomplete.Item
+                      key={item.key}
+                      value={item.key}
+                      index={optionIndex++}
+                      nativeButton
+                      render={<button type="button" />}
+                      aria-selected={selectedKey === item.key}
+                      data-model-key={item.key}
+                      className="model-option model-option-default"
+                      disabled={busy}
+                      onClick={() => void choose(item.key)}
+                    >
+                      <span className="model-option-copy">
+                        <span className="model-option-heading">
+                          <strong>{item.label}</strong>
+                        </span>
+                        <span className="model-option-detail model-option-default-detail">
+                          {chosen && source
+                            ? `${chosen.name} · ${modelProviderNames[source.provider]}`
+                            : 'No model available'}
+                        </span>
+                      </span>
+                      <span className="model-option-capabilities" />
+                      {price && (
+                        <span className="model-option-price" aria-label={`${price} over 30 days`}>
+                          {price}
+                        </span>
+                      )}
+                      <span className="model-option-status" aria-hidden="true">
+                        {selectedKey === item.key && <CheckIcon />}
+                      </span>
+                    </Autocomplete.Item>
+                  );
+                })}
+              </Autocomplete.Group>
+            )}
+            {groups.map(({ source, choices: group }) => (
+              <Autocomplete.Group key={source.id} className="model-option-group">
+                <Autocomplete.GroupLabel className="model-option-group-heading">
+                  <ModelProviderLogo provider={source.provider} />
+                  <strong>{modelProviderNames[source.provider]}</strong>
+                  <span>{connectionName(source, true)}</span>
+                </Autocomplete.GroupLabel>
+                {group.map(({ item, key, recommended }) => {
+                  const price = info.get(key)?.price;
+                  return (
+                    <Autocomplete.Item
+                      key={key}
+                      value={key}
+                      index={optionIndex++}
+                      nativeButton
+                      render={<button type="button" />}
+                      aria-selected={selectedKey === key}
+                      data-model-key={key}
+                      className="model-option"
+                      disabled={busy || (item.audio && !item.textModelName)}
+                      onClick={() => void choose(key)}
+                    >
+                      <span className="model-option-copy">
+                        <span className="model-option-heading">
+                          <strong>{item.name}</strong>
+                          {recommended && (
+                            <span className="model-option-recommended">Recommended</span>
+                          )}
+                        </span>
+                        {modelNotes(source, item).map((note) => (
+                          <span key={note} className="model-option-detail">
+                            {note}
+                          </span>
+                        ))}
+                      </span>
+                      <span className="model-option-capabilities">
+                        {modelCapabilities(item).map((capability) => (
+                          <Tooltip key={capability.label} content={capability.label}>
+                            <span role="img" aria-label={capability.label}>
+                              {capability.icon}
+                            </span>
+                          </Tooltip>
+                        ))}
+                      </span>
+                      {price && (
+                        <span
+                          className="model-option-price"
+                          aria-label={
+                            pricedUsage ? `${price} over 30 days` : `${price} tokens in US dollars`
+                          }
+                        >
+                          {price}
+                        </span>
+                      )}
+                      <span className="model-option-status" aria-hidden="true">
+                        {selectedKey === key && <CheckIcon />}
+                      </span>
+                    </Autocomplete.Item>
+                  );
+                })}
+              </Autocomplete.Group>
+            ))}
+          </Autocomplete.List>
+        )}
+        {!choices.length && (
+          <div className="model-picker-empty" role="status">
+            <span>No matching models.</span>
+          </div>
+        )}
+      </div>
+    </Autocomplete.Root>
+  );
+  const footer = (
+    <>
+      {narrow ? (
+        <div className="model-picker-footer">
+          <span role="status">
+            {choices.length} {choices.length === 1 ? 'model' : 'models'}
+            {pricedUsage
+              ? ' · Prices show the last 30 days of this work on each model.'
+              : target
+                ? ' · Prices in USD per million tokens.'
+                : connections.some((source) => listsPrices(source.provider))
+                  ? ' · Router prices in USD; rates can vary.'
+                  : ''}
+          </span>
+        </div>
       ) : (
-        <Button
-          ref={trigger}
-          type="button"
-          variant={label && appearance !== 'quiet' ? 'secondary' : 'ghost'}
-          size="sm"
-          className="model-picker-trigger"
-          disabled={models.loading}
-          onClick={openPicker}
-          aria-label={triggerLabel}
-          title={triggerTitle}
-        >
-          {label ?? (
-            <>
-              <span className="model-picker-name">
-                {model?.name ?? (canChoose ? 'Choose a model' : 'Connect a model')}
-              </span>
-              {model ? <ChevronDown size={12} /> : <Plus size={16} />}
-            </>
-          )}
-        </Button>
+        <span role="status" className="sr-only">
+          {choices.length} {choices.length === 1 ? 'model' : 'models'}. {hint}
+        </span>
       )}
-      {(!target || appearance !== 'statement') &&
-        surface === 'settings' &&
+      {(targetError || models.error) && <Notice>{targetError || models.error}</Notice>}
+    </>
+  );
+  return (
+    <div className="model-picker">
+      <Button
+        ref={trigger}
+        type="button"
+        variant={label && appearance !== 'quiet' ? 'secondary' : 'ghost'}
+        className="model-picker-trigger"
+        disabled={models.loading}
+        onClick={openPicker}
+        aria-label={triggerLabel}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title={triggerTitle}
+      >
+        {label ?? (
+          <>
+            <span className="model-picker-name">
+              {value ?? model?.name ?? (canChoose ? 'Choose a model' : 'Connect a model')}
+            </span>
+            {model || value ? <CaretDownIcon size="xs" /> : <PlusIcon />}
+          </>
+        )}
+      </Button>
+      {surface === 'settings' &&
         model &&
-        connection?.status === 'reconnect' && (
+        connection?.status === 'reconnect' &&
+        window.location.pathname !== '/settings/models' && (
           <a className="model-needs-reconnect" href="/settings/models">
             Reconnect in {appPages['/settings/models']}
           </a>
         )}
-      <Dialog
-        open={open}
-        onOpenChange={(value) => {
-          if (!busy) setOpen(value);
-        }}
-      >
-        <DialogContent
-          className="model-picker-dialog"
-          initialFocus={searchInput}
-          finalFocus={() => (manage ? false : (trigger.current ?? false))}
-        >
-          <DialogTitle>{target?.title ?? 'Choose a model'}</DialogTitle>
-          <p className="field-hint">
-            {target ? 'Applies from the next run.' : 'Applies to your next message.'}
-          </p>
-          <Autocomplete.Root
-            inline
-            open={open}
-            filter={null}
-            value={search}
-            onValueChange={setSearch}
+      {narrow ? (
+        <Dialog open={open} onOpenChange={changeOpen}>
+          <DialogContent
+            bare
+            className="model-picker-dialog"
+            initialFocus={searchInput}
+            finalFocus={() => (manage ? false : (trigger.current ?? false))}
           >
-            <div className="model-picker-toolbar">
-              <Autocomplete.Input
-                ref={searchInput}
-                render={
-                  <SearchField
-                    onClear={() => {
-                      setSearch('');
-                      searchInput.current?.focus();
-                    }}
-                  />
-                }
-                placeholder="Search models or accounts"
-                aria-label="Search models or accounts"
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== 'Enter' ||
-                    event.nativeEvent.isComposing ||
-                    event.currentTarget.hasAttribute('aria-activedescendant')
-                  )
-                    return;
-                  event.preventDefault();
-                  event.preventBaseUIHandler();
-                  const key = enabledKeys.includes(selectedKey) ? selectedKey : enabledKeys[0];
-                  if (key) void choose(key);
-                }}
-              />
-              <SearchPicker
-                className="model-provider-filter"
-                value={provider}
-                onChange={setProvider}
-                disabled={busy}
-                options={[
-                  { value: 'all', label: 'All providers' },
-                  ...Array.from(new Set(connections.map((source) => source.provider))).map(
-                    (value) => ({ value, label: modelProviderNames[value] }),
-                  ),
-                ]}
-                labels={{
-                  choose: 'Filter model providers',
-                  search: 'Search model providers',
-                  placeholder: 'Search providers',
-                  clear: 'Clear provider search',
-                  list: 'Model providers',
-                  empty: 'No matching providers',
-                }}
-              />
-            </div>
-            <div
-              ref={results}
-              className="model-options"
-              aria-busy={busy}
-              style={{ '--model-results-height': `${height}px` } as CSSProperties}
+            <DialogTitle>{title}</DialogTitle>
+            <p className="field-hint">{hint}</p>
+            {picker}
+            {footer}
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <Popover.Root
+          open={open}
+          onOpenChangeComplete={(value) => {
+            if (value) setScrolled((count) => count + 1);
+          }}
+          onOpenChange={(value, details) => {
+            if (
+              !value &&
+              details.reason === 'outside-press' &&
+              trigger.current?.contains(details.event.target as Node)
+            )
+              return;
+            changeOpen(value);
+          }}
+        >
+          <Popover.Portal>
+            <Popover.Positioner
+              anchor={trigger}
+              side="bottom"
+              align="end"
+              sideOffset={6}
+              collisionPadding={12}
+              collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
             >
-              {(!!leading.length || !!groups.length) && (
-                <Autocomplete.List aria-label="Available models">
-                  {!!leading.length && (
-                    <Autocomplete.Group className="model-option-group" aria-label="Defaults">
-                      {leading.map((item) => {
-                        const { source, model: chosen } = describe(item.model);
-                        const price = workPrice(usage, chosen);
-                        return (
-                          <Autocomplete.Item
-                            key={item.key}
-                            value={item.key}
-                            index={optionIndex++}
-                            nativeButton
-                            render={<button type="button" />}
-                            aria-selected={selectedKey === item.key}
-                            className="model-option model-option-default"
-                            disabled={busy}
-                            onClick={() => void choose(item.key)}
-                          >
-                            <span className="model-option-copy">
-                              <span className="model-option-heading">
-                                <strong>{item.label}</strong>
-                              </span>
-                              <span className="model-option-detail">
-                                {chosen && source
-                                  ? `${chosen.name} · ${modelProviderNames[source.provider]}`
-                                  : 'No model available'}
-                              </span>
-                            </span>
-                            <span className="model-option-capabilities" />
-                            {price && (
-                              <span
-                                className="model-option-price"
-                                aria-label={`${price} over 30 days`}
-                              >
-                                {price}
-                              </span>
-                            )}
-                            <span className="model-option-status" aria-hidden="true">
-                              {selectedKey === item.key && <Check size={15} />}
-                            </span>
-                          </Autocomplete.Item>
-                        );
-                      })}
-                    </Autocomplete.Group>
-                  )}
-                  {groups.map(({ source, choices: group }) => (
-                    <Autocomplete.Group key={source.id} className="model-option-group">
-                      <Autocomplete.GroupLabel className="model-option-group-heading">
-                        <ModelProviderLogo provider={source.provider} />
-                        <strong>{modelProviderNames[source.provider]}</strong>
-                        <span>{connectionName(source, true)}</span>
-                      </Autocomplete.GroupLabel>
-                      {group.map(({ item, key, recommended }) => {
-                        const price = pricedUsage
-                          ? workPrice(usage, item)
-                          : target || listsPrices(source.provider)
-                            ? tokenPrice(item.pricing)
-                            : null;
-                        return (
-                          <Autocomplete.Item
-                            key={key}
-                            value={key}
-                            index={optionIndex++}
-                            nativeButton
-                            render={<button type="button" />}
-                            aria-selected={selectedKey === key}
-                            className="model-option"
-                            disabled={busy || (item.audio && !item.textModelName)}
-                            onClick={() => void choose(key)}
-                          >
-                            <span className="model-option-copy">
-                              <span className="model-option-heading">
-                                <strong>{item.name}</strong>
-                                {recommended && (
-                                  <span className="model-option-recommended">Recommended</span>
-                                )}
-                              </span>
-                              {source.provider === 'google' && item.id === 'gemini-4-argon' && (
-                                <span className="model-option-detail">
-                                  Requires paid API access
-                                </span>
-                              )}
-                              {source.provider === 'google' && item.id === 'gemini-3.8-flash' && (
-                                <span className="model-option-detail">
-                                  Lower cost · Limited free access
-                                </span>
-                              )}
-                              {item.audio && (
-                                <span className="model-option-detail">
-                                  {item.textModelName
-                                    ? `Text support: ${item.textModelName}`
-                                    : 'Text model unavailable'}
-                                </span>
-                              )}
-                            </span>
-                            <span className="model-option-capabilities">
-                              {item.images && (
-                                <Tooltip content="Reads images">
-                                  <span role="img" aria-label="Reads images">
-                                    <FileImage size={14} />
-                                  </span>
-                                </Tooltip>
-                              )}
-                              {item.audio && (
-                                <Tooltip content="Audio input">
-                                  <span role="img" aria-label="Audio input">
-                                    <FileAudio size={14} />
-                                  </span>
-                                </Tooltip>
-                              )}
-                              {item.efforts.some((effort) => effort !== 'off') && (
-                                <Tooltip content="Extra thinking">
-                                  <span role="img" aria-label="Extra thinking">
-                                    <Brain size={14} />
-                                  </span>
-                                </Tooltip>
-                              )}
-                            </span>
-                            {price && (
-                              <span
-                                className="model-option-price"
-                                aria-label={
-                                  pricedUsage
-                                    ? `${price} over 30 days`
-                                    : `${price} tokens in US dollars`
-                                }
-                              >
-                                {price}
-                              </span>
-                            )}
-                            <span className="model-option-status" aria-hidden="true">
-                              {selectedKey === key && <Check size={15} />}
-                            </span>
-                          </Autocomplete.Item>
-                        );
-                      })}
-                    </Autocomplete.Group>
-                  ))}
-                </Autocomplete.List>
-              )}
-              {!choices.length && (
-                <div className="model-picker-empty" role="status">
-                  <span>No matching models.</span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setSearch('');
-                      setProvider('all');
-                      searchInput.current?.focus();
-                    }}
-                  >
-                    Clear filters
-                  </Button>
-                </div>
-              )}
-            </div>
-          </Autocomplete.Root>
-          <div className="model-picker-footer">
-            <span role="status">
-              {choices.length} {choices.length === 1 ? 'model' : 'models'}
-              {pricedUsage
-                ? ' · Prices show the last 30 days of this work on each model.'
-                : target
-                  ? ' · Prices in USD per million tokens.'
-                  : connections.some((source) => listsPrices(source.provider))
-                    ? ' · Router prices in USD; rates can vary.'
-                    : ''}
-            </span>
-            {manageConnections && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setOpen(false);
-                  setManage(true);
-                }}
+              <Popover.Popup
+                ref={popup}
+                className="menu model-picker-popup"
+                aria-label={title}
+                initialFocus={searchInput}
+                finalFocus={() => (manage ? false : (trigger.current ?? false))}
               >
-                <SlidersHorizontal size={15} />
-                Manage connections
-              </Button>
-            )}
-          </div>
-          {(targetError || models.error) && <Notice>{targetError || models.error}</Notice>}
-        </DialogContent>
-      </Dialog>
+                {picker}
+                {footer}
+                {shownInfo && (
+                  <aside
+                    ref={panelRef}
+                    className="menu model-info"
+                    data-side={panel?.side ?? 'left'}
+                    style={{ top: panel?.top ?? 0, visibility: panel ? undefined : 'hidden' }}
+                    aria-hidden="true"
+                  >
+                    {shownInfo.price && (
+                      <div className="model-info-price">
+                        <span>{shownInfo.price}</span>
+                        <small>{shownInfo.priceNote}</small>
+                      </div>
+                    )}
+                    {!!shownInfo.capabilities.length && (
+                      <ul>
+                        {shownInfo.capabilities.map((capability) => (
+                          <li key={capability}>{capability}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {shownInfo.notes.map((note) => (
+                      <p key={note}>{note}</p>
+                    ))}
+                  </aside>
+                )}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
       <Dialog open={manage} onOpenChange={setManage}>
         <DialogContent
           className="model-settings-dialog"
@@ -1762,6 +1956,6 @@ export function ModelPicker({
           <ModelSettings />
         </DialogContent>
       </Dialog>
-    </Wrapper>
+    </div>
   );
 }

@@ -1,6 +1,8 @@
 import { logFailure } from './failure-log.ts';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import pg from 'pg';
-import { databaseUrl, ownerId } from './config.ts';
+import { databaseUrl, desktopMode, ownerId } from './config.ts';
+import { createTimeZoneFunction } from './preferences.ts';
 import { locksTable } from './locks.ts';
 import { transaction } from './transaction.ts';
 
@@ -27,6 +29,25 @@ export function createPool(config: pg.PoolConfig) {
 export const pool = createPool({
   connectionString: databaseUrl,
   max: poolSize(process.env.DATABASE_POOL_MAX, 6),
+});
+
+const heldSince = new Map<pg.PoolClient, number>();
+pool.on('acquire', (client) => heldSince.set(client, Date.now()));
+pool.on('release', (_error, client) => heldSince.delete(client));
+pool.on('remove', (client) => heldSince.delete(client));
+
+const loopTickMs = 100;
+const loopDelay = monitorEventLoopDelay({ resolution: loopTickMs });
+loopDelay.enable();
+setInterval(() => loopDelay.reset(), 300_000).unref();
+
+export const databaseLoad = () => ({
+  max: pool.options.max,
+  total: pool.totalCount,
+  idle: pool.idleCount,
+  waiting: pool.waitingCount,
+  longestUseMs: Math.max(0, ...[...heldSince.values()].map((since) => Date.now() - since)),
+  eventLoopDelayMs: Math.max(0, Math.round(loopDelay.max / 1e6) - loopTickMs),
 });
 
 const cancellationQueues = new WeakMap<pg.Pool, Promise<void>>();
@@ -66,8 +87,20 @@ export async function cancellationTransaction<T>(
 export async function initializeDatabase() {
   if (!databaseUrl)
     throw new Error('Run pnpm run dev to configure the local database, or set DATABASE_URL.');
+  if (!desktopMode)
+    await pool.query('SELECT 1').catch((error) => {
+      if (error.code !== '28P01') throw error;
+      throw Object.assign(
+        new Error(
+          `The database refused Nod's password (${error.message}). Set DATABASE_URL, or NOD_POSTGRES_PASSWORD for the bundled database, to the password the database uses.`,
+          { cause: error },
+        ),
+        { code: error.code },
+      );
+    });
   await pool.query(`
     ${locksTable};
+    ${createTimeZoneFunction}
     CREATE TABLE IF NOT EXISTS threads (
       id uuid PRIMARY KEY, owner_id text NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
@@ -160,14 +193,18 @@ export async function initializeDatabase() {
       id uuid PRIMARY KEY, owner_id text NOT NULL, name text NOT NULL, job text NOT NULL DEFAULT '',
       instructions text NOT NULL DEFAULT '', avatar text NOT NULL DEFAULT '', model jsonb NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
-      uid integer NOT NULL CHECK (uid>=100000), archived_at timestamptz, retired_at timestamptz
+      uid integer NOT NULL, archived_at timestamptz, retired_at timestamptz
     );
+    ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_uid_check;
     CREATE UNIQUE INDEX IF NOT EXISTS bots_name ON bots(owner_id,lower(name)) WHERE archived_at IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS bots_uid ON bots(owner_id,uid);
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS bot_id uuid;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS speaker_bot_id uuid;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS mentions jsonb;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS quiet boolean NOT NULL DEFAULT false;
     CREATE INDEX IF NOT EXISTS messages_bot ON messages(owner_id,bot_id,created_at) WHERE bot_id IS NOT NULL;
     CREATE OR REPLACE FUNCTION messages_bot() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-      IF NEW.bot_id IS NULL AND NEW.turn_id IS NOT NULL THEN
+      IF NEW.bot_id IS NULL AND NEW.turn_id IS NOT NULL AND NEW.speaker_bot_id IS NULL AND NOT (NEW.role='user' AND EXISTS(SELECT 1 FROM messages r WHERE r.id=NEW.reply_to_message_id AND r.owner_id=NEW.owner_id AND r.bot_id IS NULL)) THEN
         SELECT u.bot_id INTO NEW.bot_id FROM turns u WHERE u.id=NEW.turn_id AND u.owner_id=NEW.owner_id;
       END IF;
       RETURN NEW;
@@ -259,11 +296,17 @@ export async function initializeDatabase() {
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS local_files_enabled boolean NOT NULL DEFAULT false;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS computer_use boolean NOT NULL DEFAULT false;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS computer_keep_out text[] NOT NULL DEFAULT '{}';
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS chrome_browser boolean NOT NULL DEFAULT false;
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS chrome_allowed_hosts text[] NOT NULL DEFAULT '{}';
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS chrome_allow_all_sites boolean NOT NULL DEFAULT true;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS phone_offer_dismissed boolean NOT NULL DEFAULT false;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS phone_offer_turn uuid REFERENCES turns(id) ON DELETE SET NULL;
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS phone_offer_trigger text NOT NULL DEFAULT 'schedule' CHECK (phone_offer_trigger IN ('schedule','first_answer'));
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS phone_offer_first_answer_shown boolean NOT NULL DEFAULT false;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS sleep_notice_seen boolean NOT NULL DEFAULT false;
     CREATE INDEX IF NOT EXISTS messages_owner_time ON messages(owner_id,created_at);
     CREATE INDEX IF NOT EXISTS messages_thread_time ON messages(thread_id,created_at);
+    CREATE INDEX IF NOT EXISTS messages_chat_time ON messages(thread_id,COALESCE(bot_id,thread_id),created_at,id);
     CREATE INDEX IF NOT EXISTS messages_thread_visible_owner ON messages(owner_id,thread_id) WHERE hidden_at IS NULL;
     CREATE INDEX IF NOT EXISTS messages_thread_visible_time ON messages(owner_id,thread_id,created_at,id) WHERE hidden_at IS NULL;
     CREATE INDEX IF NOT EXISTS messages_thread_visible_ms ON messages(owner_id,thread_id,date_trunc('milliseconds',created_at AT TIME ZONE 'UTC') DESC,id DESC) WHERE hidden_at IS NULL;

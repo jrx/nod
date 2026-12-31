@@ -1,9 +1,9 @@
 import { useId, useRef } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Bug, X } from './common-icons';
+import { BugIcon, XIcon } from '../ui/common-icons';
 import { BrandMark } from './brand';
-import { Button, PopoverPositioner } from './ui';
-import { useUnmountOnClose } from './unmount-on-close';
+import { Button } from '../ui/button';
+import './feedback-discovery.css';
 
 export function FeedbackLauncher({
   onFeedback,
@@ -17,7 +17,6 @@ export function FeedbackLauncher({
   const title = useId();
   const description = useId();
   const shown = !!onDismissDiscovery;
-  const actions = useUnmountOnClose(shown);
 
   return (
     <>
@@ -26,7 +25,7 @@ export function FeedbackLauncher({
         id="feedback-launcher"
         type="button"
         variant="ghost"
-        size="icon"
+        square
         className="chat-report-button"
         aria-label="Report bug"
         title="Report bug"
@@ -37,11 +36,10 @@ export function FeedbackLauncher({
           onFeedback();
         }}
       >
-        <Bug size={16} aria-hidden="true" />
+        <BugIcon size="nav" aria-hidden="true" />
       </Button>
       <Popover.Root
         open={shown}
-        actionsRef={actions}
         onOpenChange={(open, details) => {
           details.cancel();
           details.allowPropagation();
@@ -53,8 +51,8 @@ export function FeedbackLauncher({
           onDismissDiscovery?.();
         }}
       >
-        <Popover.Portal>
-          <PopoverPositioner
+        <Popover.Portal container={document.getElementById('root') ?? undefined}>
+          <Popover.Positioner
             className="feedback-discovery-positioner"
             anchor={launcher}
             align="end"
@@ -89,10 +87,10 @@ export function FeedbackLauncher({
                   launcher.current?.focus({ preventScroll: true });
                 }}
               >
-                <X size={14} aria-hidden="true" />
+                <XIcon size="sm" aria-hidden="true" />
               </button>
             </Popover.Popup>
-          </PopoverPositioner>
+          </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
     </>

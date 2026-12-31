@@ -10,7 +10,7 @@
   padding: 18px 20px;
   border: 1px solid var(--border);
   border-radius: var(--dialog-radius);
-  background: var(--surface);
+  background: var(--surface-raised);
 }
 .connect-row > .service-logo {
   flex-shrink: 0;
@@ -20,7 +20,7 @@
   flex: 1;
   gap: 2px;
   min-width: 0;
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
 }
 .connect-row-identity > span {
   overflow: hidden;
@@ -28,17 +28,17 @@
   white-space: nowrap;
 }
 .connect-row-name {
-  color: var(--foreground);
+  color: var(--color-text);
   font-family: var(--font-sans);
   font-weight: 500;
   line-height: 1.5;
 }
 .connect-row-detail {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .connect-row-error {
   color: var(--error);
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
 }
 .connect-row-actions {
   display: flex;
@@ -48,8 +48,8 @@
 }
 .connect-row-done {
   padding-inline: 16px;
-  color: var(--muted-foreground);
-  font-size: var(--text-control);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-body);
   font-weight: 500;
 }
 @media (max-width: 640px) {
@@ -60,4 +60,7 @@
     flex-basis: 100%;
     justify-content: flex-end;
   }
+}
+.task-follow-up > .connect-row-actions {
+  margin-top: 8px;
 }

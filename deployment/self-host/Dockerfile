@@ -29,6 +29,7 @@ EOF
 
 FROM dependencies AS build
 COPY tsconfig.json vite.config.ts index.html ./
+COPY scripts/css-imports.mjs ./scripts/
 COPY src ./src
 COPY public ./public
 RUN pnpm exec vite build && rm -r src/web
@@ -45,6 +46,7 @@ COPY --from=build --chown=node:node /app/src ./src
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node docs/src/content/docs ./docs/src/content/docs
 COPY --chown=node:node deployment/self-host/healthcheck.mjs ./healthcheck.mjs
+COPY --chmod=444 deployment/self-host/docker-proxy.mjs ./docker-proxy.mjs
 RUN mkdir -p /var/lib/nod/workspaces && chown -R node:node /var/lib/nod
 USER node
 ENV NODE_ENV=production

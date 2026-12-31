@@ -1,6 +1,6 @@
 import type { Presentation } from './presentation';
 import type { TaskSuggestions } from './onboarding';
-import type { TrustBecause } from './trust';
+import type { AskReason, TrustBecause, TrustCheck } from './trust';
 import type { AnswerChoices } from './answer-choices';
 import type { ModelIssue, ModelSelection, WorkKind } from './models';
 import type { Bot } from './bots';
@@ -33,6 +33,9 @@ export type AgentReactionResult =
       reason: 'already_reacted' | 'unavailable' | 'unsupported' | 'delivery_failed';
     };
 export interface Message {
+  speakerBotId?: string | null;
+  speakerName?: string | null;
+  mentions?: BotMention[] | null;
   id: string;
   role: 'user' | 'assistant';
   text: string;
@@ -79,6 +82,8 @@ export interface MessageApproval {
   body?: string;
   bodyCut?: true;
   cardQuestion?: string;
+  reason?: AskReason;
+  trustCheck?: TrustCheck;
 }
 export interface SubmitMessageResponse {
   threadId: string;
@@ -118,6 +123,7 @@ export interface Activity {
   tool?: string;
   model?: string;
   received?: true;
+  acknowledgedMessageId?: string;
   background?: true;
   runId?: string;
   scheduleId?: string;
@@ -174,6 +180,8 @@ export type VaultActivityReason =
   | 'injection'
   | 'unrequested'
   | 'rule'
+  | 'check_failed'
+  | 'answer_rejected'
   | 'payment'
   | 'code_typed'
   | 'said_yes'
@@ -238,6 +246,7 @@ export interface Connection {
   triggerStatus?: 'active' | 'pending' | 'unavailable' | 'disabled';
   triggersEnabled: boolean;
   description?: string;
+  unavailable?: string;
   supportsTriggers?: boolean;
   accessPaths?: Array<{ id: string; kind: 'http' | 'mcp' | 'browser' | 'cli'; endpoint: string }>;
   checkedAt?: string;
@@ -287,9 +296,11 @@ export interface AppState {
   sleepNotice?: true;
   configuration: Configuration;
 }
+export type PhoneOfferTrigger = 'schedule' | 'first_answer';
 export interface PhoneOffer {
   turnId?: string;
   messageId?: string;
+  trigger?: PhoneOfferTrigger;
   channels: ChannelProvider[];
 }
 export interface MessageHistoryPage {
@@ -304,11 +315,29 @@ export interface CurrentBrowser {
 }
 export type TaskStatus =
   'queued' | 'working' | 'needs_you' | 'waiting' | 'scheduled' | 'failed' | 'done' | 'cancelled';
+export type TaskCancelReason =
+  | 'owner_stopped'
+  | 'owner_stopped_all'
+  | 'owner_stopped_bot'
+  | 'question_dismissed'
+  | 'nod_stopped'
+  | 'nod_stopped_all'
+  | 'nod_closed'
+  | 'chat_cleared'
+  | 'bot_removed'
+  | 'schedule_changed';
 export interface TaskWait {
   who: string;
   via: string;
 }
+export type BotMention = { botId: string; name: string; offset: number; displayOffset?: number };
 export interface Task {
+  delegation?: {
+    messageId: string;
+    resultId: string | null;
+    name: string;
+    parentId: string | null;
+  };
   id: string;
   title: string;
   doneWhen: string;
@@ -324,6 +353,7 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+  cancelReason?: TaskCancelReason | null;
   messageId?: string | null;
   steps?: string[];
   stepIndex?: number;
@@ -365,6 +395,7 @@ export interface Schedule {
   runAt: string | null;
   timeZone: string;
   enabled: boolean;
+  needsInstruction?: boolean;
   revision: number;
   nextRun: string | null;
   lastRun: ScheduleRun | null;
@@ -396,6 +427,7 @@ export interface ScheduleRun {
   createdAt: string;
   status: TurnStatus;
   error: string | null;
+  modelFailed?: boolean;
   observation: ScheduleObservation | null;
   messageId: string | null;
   messagePreview: string | null;
@@ -403,6 +435,21 @@ export interface ScheduleRun {
   attachmentMessageId: string | null;
   quiet?: boolean;
   costUsd?: number | null;
+  delivery?: ScheduleRunDelivery | null;
+}
+export type ChannelBlockReason =
+  | 'message_owner_changed'
+  | 'question_closed'
+  | 'channel_access_changed'
+  | 'reply_window_closed'
+  | 'message_changed'
+  | 'presentation_unavailable'
+  | 'thread_changed'
+  | 'service_refused';
+export interface ScheduleRunDelivery {
+  target: 'web' | ChannelProvider;
+  result: 'sent' | 'blocked' | 'not_routed' | 'waiting' | 'not_confirmed' | 'nothing_sent';
+  reason: ChannelBlockReason | null;
 }
 export interface ScheduleHistory {
   runs: ScheduleRun[];

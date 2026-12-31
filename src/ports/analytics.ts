@@ -3,9 +3,7 @@ export interface ProductAnalytics {
     input: {
       distinctId: string;
       event: string;
-      properties: Record<string, string | number | boolean | string[]>;
-      uuid?: string;
-      timestamp?: Date;
+      properties: Record<string, string | number | boolean | string[] | null>;
       consentRevision?: string;
     },
     signal: AbortSignal,
