@@ -8,22 +8,19 @@
   flex: none;
   width: 148px;
   height: 104px;
-  min-width: 0;
 }
 .feedback-thumbnail {
   position: relative;
   display: block;
   width: 100%;
   height: 100%;
-  padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
   cursor: zoom-in;
 }
 .feedback-thumbnail img {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -40,8 +37,8 @@
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface-overlay);
-  color: var(--foreground);
-  font-size: 11px;
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
   line-height: 1.3;
   opacity: 0;
 }
@@ -53,16 +50,12 @@
   position: absolute;
   top: 6px;
   right: 6px;
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface-overlay);
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .feedback-document {
-  box-sizing: border-box;
   display: grid;
   align-content: center;
   justify-items: start;
@@ -72,17 +65,17 @@
   padding: 14px 12px 12px;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
 }
 .feedback-document > svg {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .feedback-document-name {
   width: 100%;
   min-width: 0;
   overflow: hidden;
-  color: var(--foreground);
-  font-size: 12px;
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
   font-weight: 500;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -92,8 +85,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  color: var(--muted-foreground);
-  font-size: 11px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
   line-height: 1.3;
 }
 .feedback-image-dialog {
@@ -111,12 +104,10 @@
   padding: 20px 24px 14px;
 }
 .feedback-image-heading h2 {
-  margin: 0;
   padding-right: 32px;
-  font-size: 18px;
+  font-size: var(--font-size-title);
   font-weight: 500;
   line-height: 1.4;
-  letter-spacing: -0.3px;
 }
 .feedback-image-toolbar {
   display: flex;
@@ -133,23 +124,19 @@
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
 }
 .feedback-image-toolbar .button {
-  min-height: 30px;
-  padding: 4px 9px;
   gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
 }
 .feedback-image-tools .button {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
   border-radius: 5px;
 }
 .feedback-image-tools [data-pressed] {
   background: var(--surface-overlay);
-  color: var(--foreground);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 9%);
+  color: var(--color-text);
+  box-shadow: var(--shadow-control);
 }
 .feedback-image-colors {
   display: flex;
@@ -167,7 +154,7 @@
   cursor: pointer;
 }
 .feedback-image-colors [data-pressed] {
-  outline: 1px solid var(--foreground);
+  outline: 1px solid var(--color-text);
   outline-offset: 2px;
 }
 .feedback-image-colors button[data-disabled] {
@@ -176,8 +163,8 @@
 }
 .feedback-image-help {
   margin-left: auto;
-  color: var(--muted-foreground);
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
   line-height: 1.4;
 }
 .feedback-image-stage {
@@ -186,14 +173,12 @@
   padding: 16px;
   overflow: hidden;
   border-block: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
 }
 .feedback-image-area {
   position: relative;
   width: 100%;
   height: 100%;
-  min-width: 0;
-  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
@@ -205,14 +190,10 @@
 }
 .feedback-image-area canvas {
   position: absolute;
-  display: block;
-  flex: none;
-  max-width: none;
-  max-height: none;
   touch-action: none;
   user-select: none;
   cursor: crosshair;
-  box-shadow: 0 1px 6px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-card);
 }
 .feedback-image-area canvas[data-ready='false'] {
   visibility: hidden;
@@ -244,7 +225,7 @@
   position: absolute;
   min-width: 2px;
   min-height: 2px;
-  border: 1px dashed var(--foreground);
+  border: 1px dashed var(--color-text);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 65%);
   pointer-events: none;
 }
@@ -252,18 +233,15 @@
   position: absolute;
   width: 24px;
   height: 24px;
-  padding: 0;
   transform: translate(-50%, -50%);
-  border: 0;
   border-radius: 50%;
-  background: transparent;
   touch-action: none;
   pointer-events: auto;
 }
 .feedback-image-resize::after {
   position: absolute;
   inset: 7px;
-  border: 1px solid var(--foreground);
+  border: 1px solid var(--color-text);
   border-radius: 2px;
   background: var(--surface-overlay);
   content: '';
@@ -282,16 +260,14 @@
 }
 .feedback-image-note {
   position: absolute;
-  padding: 0;
   border: 1px solid transparent;
-  background: transparent;
   touch-action: none;
   user-select: none;
   cursor: text;
 }
 .feedback-image-note:hover,
 .feedback-image-note:focus-visible {
-  border-color: var(--foreground);
+  border-color: var(--color-text);
 }
 .feedback-comment-editor {
   position: absolute;
@@ -299,23 +275,18 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  box-sizing: border-box;
-  width: min(288px, 100%);
-  max-height: 100%;
   padding: 12px;
   overflow: auto;
-  border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface-overlay);
-  box-shadow: 0 4px 18px var(--shadow-overlay);
+  box-shadow: var(--edge), var(--shadow-menu);
 }
 .feedback-comment-editor > label {
-  color: var(--foreground);
-  font-size: 12px;
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
   font-weight: 500;
 }
 .feedback-comment-editor textarea {
-  box-sizing: border-box;
   flex: none;
   width: 100%;
   min-height: 80px;
@@ -323,16 +294,14 @@
   resize: none;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--surface-subtle);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 13px;
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+  font-size: var(--font-size-body);
   line-height: 1.5;
 }
 .feedback-comment-editor > p {
-  margin: 0;
   color: var(--error);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 1.4;
 }
 .feedback-comment-actions {
@@ -358,21 +327,14 @@
   gap: 4px;
   margin-right: auto;
 }
-.feedback-image-zoom .button {
-  min-width: 28px;
-  min-height: 28px;
-  height: 28px;
-  padding: 4px 7px;
-  font-size: 12px;
-}
 .feedback-image-zoom [data-pressed] {
-  background: var(--surface-subtle);
-  color: var(--foreground);
+  background: var(--fill-selected);
+  color: var(--color-text);
 }
 .feedback-image-zoom output {
   min-width: 42px;
-  color: var(--muted-foreground);
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -381,7 +343,7 @@
   margin: 0;
   padding: 10px 24px 0;
   color: var(--error);
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
   line-height: 1.5;
 }
 .feedback-image-dialog[data-busy='true'] > .dialog-close {
@@ -391,20 +353,8 @@
 .feedback-image-discard {
   width: min(380px, calc(100vw - 32px));
 }
-.feedback-image-discard h2 {
-  margin: 0;
+.feedback-image-discard > h2 {
   padding-right: 24px;
-  font-size: 18px;
-}
-.feedback-image-discard p {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: 14px;
-}
-.feedback-image-discard > div {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 @media (hover: none) {
   .feedback-thumbnail-edit {
@@ -433,7 +383,6 @@
     flex-direction: column;
     gap: 4px;
     padding-inline: 2px;
-    font-size: 10px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -463,7 +412,6 @@
   .feedback-image-tools .button {
     grid-column: span 2;
     padding-inline: 6px;
-    font-size: 11px;
     white-space: nowrap;
     overflow-wrap: normal;
   }

@@ -11,11 +11,12 @@ Choose checks that match the files and behavior you change. This page explains t
 
 Start with focused checks. Run broader checks only when the change affects shared behavior or the focused checks cannot verify it.
 
-| If you change                              | Check                                                                                                                                   |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| README, contributor instructions, or media | Format the changed text files, check links, and review the rendered text and media. Application lint, tests, and builds are not needed. |
-| Docs site pages, configuration, or code    | Run `pnpm --dir docs build` and review the affected pages.                                                                              |
-| Application code                           | Run focused tests and the type, import, formatting, or build checks needed for the affected behavior.                                   |
+| If you change                              | Check                                                                                                                                           |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| README, contributor instructions, or media | Format the changed text files, check links, and review the rendered text and media. Application lint, tests, and builds are not needed.         |
+| Docs site pages, configuration, or code    | Run `pnpm --dir docs build` and review the affected pages.                                                                                      |
+| Web UI (`src/web/**`)                      | Run `pnpm run check:ui` along with the visual checks in [Interface design](/contribute/interface-design/#check-your-change-in-the-running-app). |
+| Application code                           | Run focused tests and the type, import, formatting, or build checks needed for the affected behavior.                                           |
 
 For example, check README formatting with:
 
@@ -42,7 +43,7 @@ pnpm run test:integration
 pnpm run build
 ```
 
-`pnpm run check` checks types, lint rules, import boundaries, and formatting. `pnpm run typecheck` uses the pinned Bun type checker. `pnpm run lint` runs Oxlint and the import checks. `pnpm install` installs both tools. The application and its tests still run on Node.js. `pnpm test` runs deterministic tests and skips database cases without `TEST_DATABASE_URL`. The integration command runs every test in Linux with disposable PostgreSQL and Chromium fixtures. The build command checks types and builds the app.
+`pnpm run check` checks types, lint rules, import boundaries, and formatting. `pnpm run check:ui` checks component CSS ownership, `@keyframes` reachability, and conflicting selectors across independent stylesheets under `src/web`. `pnpm run typecheck` uses the pinned Bun type checker. `pnpm run lint` runs Oxlint, the import checks, and `check:ui`. `pnpm install` installs both tools. The application and its tests still run on Node.js. `pnpm test` runs deterministic tests and skips database cases without `TEST_DATABASE_URL`. The integration command runs every test in Linux with disposable PostgreSQL and Chromium fixtures. The build command checks types and builds the app.
 
 ### Check startup size
 
@@ -55,7 +56,7 @@ The build follows static imports and counts each generated script and style once
 - Chat can use 1,790,000 bytes before compression and 485,000 bytes with Brotli.
 - With usage sharing on, chat can use 2,200,000 bytes before compression and 590,000 bytes with Brotli.
 - With surveys enabled, chat can use 2,350,000 bytes before compression and 640,000 bytes with Brotli.
-- A regular desktop start can use 38,000 bytes before compression. Full setup can use 420,000 bytes, including the files for a regular start.
+- A regular desktop start can use 38,000 bytes before compression. Full setup can use 422,000 bytes, including the files for a regular start.
 
 The desktop build uses the React progress screen to make the initial HTML. Test a local start and a remote connection with a saved setup. Check that the progress screen and the server button work before `setup.js` loads. Check first setup, download progress, error recovery and the startup report form separately. These actions load the full controls. A status change during the load must reach the controls.
 
@@ -73,7 +74,7 @@ Check chat with usage sharing off and on. With sharing off, the browser must ski
 
 Open a chat without files. Check that the browser skips the file controls, the preview panel and their styles. Open a chat with a file. Delay the preview script and press Escape. Check that focus returns to the file and that the panel stays closed. If you move focus to the draft while the preview loads, check that focus stays in the draft. Block the file controls or their style sheet. Check that you can still download a file that belongs to your account.
 
-Check a chat with WebGL 2 on and off in separate browser profiles. If the browser cannot start WebGL 2, check that the brand mark or a bot icon appears and that the browser skips the 3D renderer file. With WebGL 2, check that the avatar appears. Disable the graphics context after the avatar appears. Check that the chat still accepts input.
+Check a chat with WebGL 2 on and off in separate browser profiles. If the browser cannot start WebGL 2, check that the brand mark or a bot icon appears and that the browser skips the 3D renderer file. With WebGL 2, check that the avatar appears. Delay the avatar worker and type a draft while it starts. Check that the editor shows the text immediately. Disable the graphics context after the avatar appears. Check that the draft stays in the editor and that you can still type.
 
 Check the task list, app connections, account dialogs, feedback form and chart after a cold start. Their styles load with the feature. Check the switches and checkboxes in settings and setup.
 
@@ -103,16 +104,14 @@ To compare startup times, use the same synthetic chat on both builds. Set the do
 
 ### Update the web fonts
 
-If you change Geist or Geist Mono, make the small files again from the full fonts. Keep `public/fonts/Geist-OFL.txt` with them. Use the character ranges in `src/web/lib/fonts.ts`. The current files use FontTools 4.69.1 and Brotli 1.2.1. You only need these tools to make the font files.
+If you change Geist Mono, make the small file again from the full font. Keep `public/fonts/GeistMono-OFL.txt` with it. Use the character ranges in `src/web/lib/fonts.ts`. The current files use FontTools 4.69.1 and Brotli 1.2.1. You only need these tools to make the font files.
 
 ```sh
-for face in Geist GeistMono; do
-  pyftsubset "public/fonts/$face-Variable.woff2" \
-    --flavor=woff2 --layout-features='*' --name-IDs='*' --name-languages='*' \
-    --notdef-outline --recommended-glyphs --no-recalc-timestamp \
-    --output-file="src/web/fonts/$face-Core.woff2" \
-    --unicodes='U+0-7F,U+A0,U+B7,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+20AC,U+2190-2193,U+21E7,U+2212,U+25CF,U+F8FF,U+FB00-FB04'
-done
+pyftsubset public/fonts/GeistMono-Variable.woff2 \
+  --flavor=woff2 --layout-features='*' --name-IDs='*' --name-languages='*' \
+  --notdef-outline --recommended-glyphs --no-recalc-timestamp \
+  --output-file=src/web/fonts/GeistMono-Core.woff2 \
+  --unicodes='U+0-7F,U+A0,U+B7,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+20AC,U+2190-2193,U+21E7,U+2212,U+25CF,U+F8FF,U+FB00-FB04'
 ```
 
 ### Check the source install
@@ -137,6 +136,66 @@ Build the server image for Linux arm64 and amd64. Check that the browser command
 | Pre-push   | `pnpm run typecheck` and `pnpm run lint` run in parallel.                                                                        |
 
 Secret scanning skips its generic keyword check in tests and fixtures. Known key formats fail everywhere, so keep test values synthetic.
+
+## Keep counts from rising
+
+The **Guardrails** workflow compares each pull request with its base branch. It counts patterns the project wants fewer of, and fails when a count is higher than on the base branch. The message names the fix.
+
+| Rule            | What it counts                                                                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint-off`      | Each setting that makes Oxlint check less. See the list below.                                                                                                                                                |
+| `lint-disable`  | `oxlint-disable`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck` comments in JavaScript, TypeScript, Astro, Vue, and Svelte files.                                                     |
+| `effect`        | `useEffect`, `useLayoutEffect`, and `useInsertionEffect` calls under `src/web` and `desktop/ui`, outside `src/web/hooks` and `src/web/ui`. Any other use of these names counts too, such as a renamed import. |
+| `effect-shared` | The same calls inside `src/web/hooks` and `src/web/ui`.                                                                                                                                                       |
+| `timer`         | `setTimeout` and `setInterval` calls under `src/web` and `desktop/ui`. Any other use of these names counts too, except in a `typeof` check.                                                                   |
+| `defer`         | `requestAnimationFrame`, `requestIdleCallback`, and `queueMicrotask` calls under `src/web` and `desktop/ui`, counted like timers.                                                                             |
+| `check`         | A change to `scripts/check-guardrails.mjs`, to the Guardrails workflow, or to the `lint` script in `package.json`.                                                                                            |
+
+`lint-off` counts one entry for each of these:
+
+- A rule or category in `.oxlintrc.json` that is not an error, including rules in `overrides`.
+- An Oxlint plugin that `.oxlintrc.json` leaves off.
+- An ignore pattern or an `extends` entry in `.oxlintrc.json`.
+- A pattern in `.eslintignore`.
+- A second Oxlint config file, anywhere in the repository.
+- A tracked code file that `.gitignore` hides from Oxlint.
+
+Without `.oxlintrc.json`, every category counts as off.
+
+Effects are counted per file. The ones already in a page or component stay, and a pull request can't add one. Work the value out while rendering, do the work in the event handler that causes it, or use a hook from `src/web/hooks`. A new effect in `src/web/hooks` or `src/web/ui` also raises a count, so a person reads each one before it merges. Moving effects into a new file raises that file's count, even when the total stays the same.
+
+Timers and deferrals are counted the same way. The ones already there stay, and a pull request can't add one. A timer with no delay often hides an ordering problem, and the next change copies it. Run the work where its cause is known: in the event handler, or after the promise that finishes first.
+
+The workflow compares each entry on its own. A new violation in one file fails even when the pull request removes one from another file. So does a comment that switches off a different check than the one it replaces. A renamed file keeps its count.
+
+The workflow runs the checker from the base branch, so a pull request can't change the copy that judges it. There is no baseline file to keep up to date.
+
+Run the same comparison before you push:
+
+```sh title="Terminal"
+pnpm run check:guardrails
+```
+
+It compares your working tree with the commit where your branch left `origin/main`.
+
+### Accept a rise
+
+Fix the rise when you can. When a rise is the right call for now, a person accepts it on the pull request:
+
+1. Add a line to the pull request description, such as `Guardrail reason: the generated client needs it`.
+2. Add the `guardrail-rise` label.
+
+Both are required, and the workflow runs again when either changes. The label covers every rise in the pull request, so read the run's list before you add it. Agents never add the label or the reason.
+
+:::caution
+**Guardrail counts** doesn't block a merge yet. An administrator adds it to the required checks for `main` only after it has run cleanly on real pull requests.
+:::
+
+### Limits
+
+- The workflow file comes from the pull request, so a pull request can edit it or remove the comparison. The run lists a changed workflow only while the comparison still runs. Review every change to `.github/workflows/guardrails.yml` by hand.
+- GitHub doesn't start workflows for a pull request that another workflow opened, such as the desktop release pull request. Its first run starts when a person marks it ready for review.
+- A pull request that fixes a bug in the checker is still judged by the copy on the base branch.
 
 ## Checks for affected areas
 
@@ -167,6 +226,8 @@ CodeQL checks JavaScript, TypeScript, and Python when the repository is public. 
 CI also runs Gitleaks on all fetched Git refs and the checkout. It downloads the pinned scanner through the authenticated GitHub API and checks its SHA-256 before extraction. The exceptions in `.gitleaks.toml` name exact public values, source hashes, or synthetic fixtures. Do not add an exception for a live credential.
 
 Windows CI downloads Electron through the authenticated GitHub API. The download, cached archives, native fixtures and release build use the checksums shipped with the pinned Electron package. The download token is scoped to its preparation step and is not passed to the test apps.
+
+Before the Windows database tests start, CI copies the Visual C++ runtime files into `postgres/bin`. The Windows installer build uses the same step.
 
 Windows CI and release builds download NSIS 3.13 from its publisher and check the pinned SHA-256 before installation. Every Windows job uses this compiler, so none of them needs the Chocolatey package feed.
 
@@ -231,7 +292,7 @@ flowchart LR
   test -- invariants --> db
 ```
 
-The scripted model behaves like a real one in the ways that matter for the harness. It reads each owner message from the request data and acknowledges every new message with a reaction before it starts work, so steered messages pile up the way they do with a live model. Its tools go through `codemode`.
+This scripted model belongs to these tests. A [test Nod](/contribute/test-nod/) has its own, with other message prefixes. It behaves like a real one in the ways that matter for the harness. It reads each owner message from the request data and acknowledges every new message with a reaction before it starts work, so steered messages pile up the way they do with a live model. Its tools go through `codemode`.
 
 | Message starts with | What the scripted model does                                                            |
 | ------------------- | --------------------------------------------------------------------------------------- |
@@ -245,9 +306,13 @@ After each scenario, `nod.violations()` checks the invariants a user relies on:
 
 - No turn stays queued or running, and no task stays open.
 - No turn failed, apart from the ones the scenario expects.
+- No approved action is still running, or still waiting to run after its turn ended without a failure or a Stop.
+- Every owner message gets a reply, a reaction or a task, or the owner stopped it. A message whose turn was interrupted also counts when a later turn in the same chat replies or is stopped.
 - Each task's first turn starts from the owner message it serves, and its title matches that message.
-- Every owner message gets a reply, a reaction or a task.
+- A schedule pause saved as completed paused the schedule, and one saved as pending, confirmed, declined or expired left it on.
 - No owner message runs more than once.
+
+`nod.violations({ running: true })` checks only the last three, which hold while work still runs. `nod.recoveredViolations()` waits for the work to finish, replies `continue` to each interrupted task, waits again and checks everything, counting each interrupted turn as an expected failure.
 
 To add a scenario, add a subtest to `tests/e2e.test.ts`. Drive Nod with `send`, `release`, `stopTask`, `stopAll`, `crash` and `restart`, check the user-visible result, then assert that `nod.violations()` is empty. A scenario must fail on the code without the fix it protects: run it against `main` once before you rely on it. Set `NOD_E2E_KEEP=1` to keep the data folder with the saved Pi sessions after a run.
 
@@ -257,6 +322,29 @@ Point `TEST_DATABASE_URL` at a disposable PostgreSQL, never your normal local da
 docker run -d --rm --name nod-e2e-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=nod -e POSTGRES_PASSWORD=nod postgres:17-alpine
 TEST_DATABASE_URL=postgres://nod:nod@127.0.0.1:55432/nod pnpm exec tsx --test tests/e2e.test.ts
 ```
+
+`crash` kills Nod with `SIGKILL`. `restart` boots it again, and first stops it with `SIGTERM` when it is still running.
+
+### Random orders
+
+Some bugs show only in one order of events, such as a Stop during a call or a restart before a reply is saved. Three tests play events in orders drawn from a seed:
+
+- In `tests/e2e.test.ts`, one test sends quick messages, held messages and held tasks, releases them, stops, crashes and restarts. Another answers a schedule pause card with yes or no, lets the card expire with a reply to its task, stops, crashes and restarts. Its answers must be accepted while the card is open and refused after an earlier answer, expiry or Stop. An accepted No must end declined. An accepted Yes must end completed, or uncertain or interrupted when a Stop, crash or restart follows it. A reply to the task right after a Yes may also cancel the action before it starts, which ends the card expired. A card nobody answered must end expired. Stop may leave it pending until another turn starts in its chat, but it refuses every later answer. Both check `nod.violations({ running: true })` after every step and `nod.recoveredViolations()` after every order.
+- In [`tests/approvals.test.ts`](https://github.com/n8n-io/nod/blob/main/tests/approvals.test.ts), one subtest plays confirm, decline, stop, lease expiry, a second approval store and the end of the call in random orders. The test works out from each order whether the action runs, what the record saves and what the reply says, and checks all three: the action runs once only when a confirmation comes first and no Stop comes between it and the call, and the reply says what the record says.
+
+The orderings most likely to break an approval also run as named subtests that start with `approval ordering:`. Each title says what the case protects: the call that finishes or fails, a stop or lease expiry during the call, a restart before it, a second process starting during it, a second answer during it, a decline or stop before the confirmation, and a stop between the confirmation and the call. Each names the result it expects.
+
+Each test prints `NOD_TEST_ORDER_SEED` to standard error when it starts, so a killed run keeps it, and lists every order it plays. A failure names the order and the command that replays it. Orders after the first reuse the same Nod, so the command replays every order up to the failing one:
+
+```sh title="Terminal"
+NOD_TEST_ORDER_SEED=1196742642 NOD_TEST_ORDERS=1 pnpm exec tsx --test --test-name-pattern='random orders of approval' tests/e2e.test.ts
+```
+
+The approval subtests sit inside one larger test, so replay them with `--test-name-pattern='execute confirmed snapshots once'` and `--import ./scripts/css-imports.mjs`. That runs the whole larger test, which takes a few minutes.
+
+Each test plays 5 orders by default and on pull requests. The nightly CI run sets `NOD_TEST_ORDERS=50`. A run with no `NOD_TEST_ORDER_SEED` draws a new seed, so every run tries new orders.
+
+The schedule pause test names one known gap: when Nod stops during the turn that resumes a confirmed task action, the task stays open and a reply to the notice goes to the main chat. The test prints the gap when an order reaches it and stops the task so the next order starts clean. Remove the exception when the gap is fixed.
 
 CI runs it with the other tests whenever a change reaches the code it imports. Capability evals grade related outcomes with a real model every night, such as `two-requests-flight-then-tickets` for two requests in a row and `send-it-after-a-draft` for a send that needs no second question. See [evals](/contribute/evals/).
 
@@ -350,7 +438,15 @@ flowchart TD
 
 A daily CI run at 03:17 UTC uses every check, including both Mac architectures and full Windows update acceptance. A manual CI run also uses every check, except a run on `release/desktop`, which compares that branch with `main`. The shared runner fetches two commits to read the merge base. A manual run on `release/desktop` fetches full history. If that base is unavailable, CI runs every check. New pull request commits cancel older runs for that pull request. Main runs stay bound to each commit because releases require CI to pass on their exact source. Daily runs have a separate group so a push cannot cancel them.
 
-The daily and manual Windows startup job also tests WSL errors, unfinished registrations, occupied disk folders, and a computer that lost its WSL registration but kept its disk.
+The daily and manual Windows startup job also tests WSL errors, unfinished registrations, occupied disk folders, a computer that lost its WSL registration but kept its disk, and a damaged record of a working computer.
+
+On a restart with a disposable chat profile, Windows UI Automation opens chat search, types a digit and clears it repeatedly. It checks that the clear button appears and disappears and that focus returns to search. It never sends a message. The check runs for two minutes after an upgrade, or 30 seconds on a fresh installation for pull requests that change desktop startup, chat, avatars or the probe. A gap over two seconds fails the check. A separate watchdog stops the probe if Windows stops answering.
+
+In `windows-startup.json`, look under `launches[].responsiveness`. `firstInteractiveMs` measures launch to confirmed search focus, including probe setup. The probe starts alongside Nod, without waiting for the runtime log. `p95GapMs` and `maxGapMs` measure gaps between confirmed actions, including the 150 ms pause between actions. Compare the same runner and launch type. These numbers are not raw keystroke latency.
+
+CI then opens the installed app again. It uses SwiftShader to run WebGL without a physical GPU. A temporary test module checks that the sidebar avatar draws, opens the avatar picker and checks its preview. Both canvases must still show pixels after the picker opens. A fallback icon or an empty canvas fails the check.
+
+The `windows-startup` artifact includes `windows-startup.json`. Under `avatars`, `sidebarMs` and `previewMs` give the time in milliseconds from the start of page navigation to each result. The test checks the window every 50 milliseconds. It records the longest interval between checks as `maxGapMs` and fails if this interval exceeds 2 seconds. The test module runs only on the Windows runner.
 
 The **Self-host bundle** workflow builds and checks both Linux architectures on `main` when package, container, deployment, or bundled documentation inputs change. Pull requests do not export these release bundles. It also runs each Sunday at 04:47 UTC and on request. Ordinary web and server changes do not create both bundles. To get a bundle for a specific revision, run that workflow on the revision. Draft release creation still needs its separate manual input.
 

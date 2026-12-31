@@ -1,0 +1,64 @@
+.tooltip-surface {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--black);
+  color: var(--white);
+  box-shadow: var(--edge), var(--shadow-menu);
+  font-family: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: start;
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+.tooltip {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+}
+.tooltip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--edge), var(--shadow-menu);
+  font-size: var(--font-size-body);
+  line-height: 1.4;
+  text-align: start;
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+.tooltip-card > .tooltip-label {
+  font-weight: 600;
+}
+.tooltip-detail {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.tooltip-label {
+  min-width: 0;
+  white-space: pre-line;
+}
+.tooltip-surface kbd {
+  flex: 0 0 auto;
+  font: inherit;
+  white-space: nowrap;
+  opacity: 0.65;
+}
+
+:root[data-theme='dark'] .tooltip-surface {
+  background: var(--surface-overlay);
+}

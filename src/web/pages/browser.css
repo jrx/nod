@@ -15,7 +15,7 @@
 .screen-empty {
   border: 1px solid var(--border);
   border-radius: var(--dialog-radius);
-  background: var(--surface);
+  background: var(--surface-raised);
 }
 .screen-preview {
   display: block;
@@ -31,7 +31,6 @@
   display: block;
   width: 100%;
   max-height: 72dvh;
-  margin: 16px 0;
   object-fit: contain;
 }
 .screen-preview img {
@@ -47,7 +46,7 @@
   gap: 12px;
   min-height: 200px;
   padding: 32px 16px;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
   line-height: 1.6;
   text-align: center;
 }
@@ -56,14 +55,14 @@
 }
 .screen-caption {
   padding: 8px 4px 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-control);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-body);
 }
 .browser-window {
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--desktop-titlebar-height, 0px));
   width: 100%;
   padding: 16px;
-  background: var(--background);
+  background: var(--surface-base);
 }
 .browser-window-heading {
   display: flex;
@@ -79,7 +78,7 @@
 }
 .browser-window-heading h1 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--font-size-heading);
   font-weight: 500;
 }
 .browser-window .screen-preview img {

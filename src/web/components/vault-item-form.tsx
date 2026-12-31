@@ -1,11 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CreditCard, Globe } from './icons';
+import { CreditCardIcon, GlobeIcon } from '../ui/icons';
 import type { VaultEntry, VaultEntryDetails, VaultListEntry } from '../../shared/contracts';
 import { api, ApiError } from '../lib/api';
-import { Checkbox } from './check-controls';
-import { Button, Field, Input, Notice } from './ui';
+import { Checkbox } from '../ui/checkbox';
+import { Button } from '../ui/button';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
+import { Notice } from '../ui/notice';
 import { suggestLoginName } from '../lib/vault-name';
 import { VaultTitle } from './vault-surface';
+import { useSettingsDraft } from './settings-drafts';
+import './vault-details.css';
+
+function filled(form: HTMLFormElement | null) {
+  return Boolean(form && [...new FormData(form).values()].some((value) => String(value).trim()));
+}
 
 export function formatCardExpiry(month: number, year: number) {
   return `${String(month).padStart(2, '0')} / ${year}`;
@@ -200,13 +209,30 @@ export function VaultItemForm({
   const [saving, setSaving] = useState(false);
   useEffect(() => onSavingChange?.(saving), [saving, onSavingChange]);
   const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const active = useRef(false);
   const request = useRef<AbortController | null>(null);
+  useSettingsDraft(`vault-new-${kind}`, {
+    changes: dirty
+      ? [{ label: 'Vault', before: '', after: kind === 'card' ? 'New card' : 'New login' }]
+      : [],
+    busy: saving,
+    inline: true,
+    save: persist,
+    discard: () => {
+      form.current?.reset();
+      setDirty(false);
+      onCancel();
+    },
+  });
   useEffect(() => {
     active.current = true;
     form.current?.querySelector<HTMLInputElement>('input[name="label"]')?.focus();
-    const clear = () => clearVaultSecret(form.current);
+    const clear = () => {
+      clearVaultSecret(form.current);
+      setDirty(filled(form.current));
+    };
     const hidden = () => document.hidden && clear();
     window.addEventListener('blur', clear);
     document.addEventListener('visibilitychange', hidden);
@@ -221,13 +247,17 @@ export function VaultItemForm({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !active.current) return;
-    const values = new FormData(event.currentTarget);
+    await persist();
+  }
+
+  async function persist() {
+    if (saving || !active.current || !form.current?.reportValidity()) return false;
+    const values = new FormData(form.current);
     const expiry = kind === 'card' ? parseCardExpiry(values.get('expiry')) : null;
     if (kind === 'card' && !expiry) {
       setError('Enter an expiry date as MM / YYYY.');
       form.current?.querySelector<HTMLInputElement>('input[name="expiry"]')?.focus();
-      return;
+      return false;
     }
     const origin = String(values.get('origin') ?? '').trim();
     const label =
@@ -239,7 +269,7 @@ export function VaultItemForm({
     if (kind === 'login' && !username && !values.get('password')) {
       setError('Add a username, email or password for this login.');
       form.current?.querySelector<HTMLInputElement>('input[name="username"]')?.focus();
-      return;
+      return false;
     }
     let body = JSON.stringify(
       kind === 'card'
@@ -279,10 +309,12 @@ export function VaultItemForm({
       });
       body = '';
       const entry = await pending;
-      if (!current()) return;
+      if (!current()) return false;
       if (entry.kind !== kind) throw new Error('Unexpected item');
       form.current?.reset();
+      setDirty(false);
       onSaved(entry.kind === 'login' ? { ...entry, username } : entry);
+      return true;
     } catch (error) {
       if (current())
         setError(
@@ -292,6 +324,7 @@ export function VaultItemForm({
               ? 'This card could not be saved. Try again.'
               : 'This login could not be saved. Try again.',
         );
+      return false;
     } finally {
       body = '';
       if (current()) {
@@ -305,7 +338,7 @@ export function VaultItemForm({
     <>
       <div className="vault-hero vault-add-heading">
         <span className="vault-hero-icon" aria-hidden="true">
-          {kind === 'card' ? <CreditCard size={48} /> : <Globe size={48} />}
+          {kind === 'card' ? <CreditCardIcon size="xl" /> : <GlobeIcon size="xl" />}
         </span>
         <VaultTitle>{kind === 'card' ? 'New payment card' : 'New login'}</VaultTitle>
       </div>
@@ -313,6 +346,7 @@ export function VaultItemForm({
         id={formId}
         ref={form}
         onSubmit={(event) => void submit(event)}
+        onInput={(event) => setDirty(filled(event.currentTarget))}
         className="vault-inset vault-add-form"
         autoComplete="off"
       >

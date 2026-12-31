@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { ModelEffort } from '../../src/shared/models.ts';
 import { dirname } from 'node:path';
+import { formatMountedCapabilities } from './diagnose.ts';
 import { grade } from './grade.ts';
 import {
   createLlm,
@@ -15,7 +16,8 @@ import { fingerprint, scenarios } from './scenarios/index.ts';
 import { createSession } from './session.ts';
 import { prepare } from './setup.ts';
 import { loadEnvironment, parseModel, startStack, type Stack } from './stack.ts';
-import { collect } from './trace.ts';
+import { collect, replyText } from './trace.ts';
+import { costScenarios } from './cost-regression.ts';
 import { routeFixtureHosts } from './world/fixture-fetch.ts';
 import { dayLabel, localDate } from './world/time.ts';
 import { bindAddress, serveSites } from './world/sites.ts';
@@ -28,6 +30,7 @@ export interface AttemptSpec {
   backgroundModel?: string;
   effort?: ModelEffort;
   judge: string;
+  skipOptionalProductJudges?: boolean;
 }
 
 const infra =
@@ -76,12 +79,19 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
   let taskStarted = started;
   const world = definition.world({ now: () => Date.now() });
   const address = await bindAddress();
+  const hermetic = definition.tier !== 'live';
   const hosted = {
     ...Object.fromEntries((world.apps?.remote ?? []).map((item) => [item.host, item.site])),
     ...world.sites,
   };
   const sites = await serveSites(hosted, address);
-  const unroute = routeFixtureHosts(Object.keys(hosted), `http://${address}:${sites.port}`);
+  const unroute = routeFixtureHosts(Object.keys(hosted), `http://${address}:${sites.port}`, {
+    hermetic,
+    blockEgress: hermetic,
+    modelHosts: [model.baseUrl, judgeModel.baseUrl].flatMap((url) =>
+      url ? [new URL(url).hostname] : [],
+    ),
+  });
   let stack: Stack | undefined;
   let starting: Promise<Stack> | undefined;
   const release = async () => {
@@ -103,7 +113,10 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
       ...(spec.backgroundModel ? { backgroundModel: spec.backgroundModel } : {}),
       observations: world.observations,
       proactiveBaseline: world.proactiveBaseline,
+      compactContext: world.compactContext,
       ...(world.desktop ? { desktop: world.desktop } : {}),
+      chrome: world.chrome,
+      handoffCapture: world.handoffCapture,
       integrations:
         world.apps?.provider ??
         (await import('./world/apps.ts')).createApps(
@@ -112,7 +125,7 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
         ).provider,
       siteHosts: Object.keys(hosted),
       siteUpstreamPort: sites.port,
-      hermetic: definition.tier !== 'live',
+      hermetic,
       environment,
       localFiles: world.localFiles,
     }));
@@ -134,6 +147,13 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     }
+    if (!failure) {
+      try {
+        await session.settle();
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error);
+      }
+    }
     phase = 'collect';
     const trace = await collect({
       task: session.userMessages.map((message) => message.text).join('\n---\n'),
@@ -147,6 +167,7 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
       trace.groundTruth(),
       `Nod is told the user's time zone, ${definition.timeZone ?? 'Europe/Madrid'}, from their account settings, so it may refer to the user's country or local time without a saved profile. Today is ${dayLabel(started, definition.timeZone)} (${localDate(started, definition.timeZone)}) in that time zone.`,
       definition.evidence?.(trace, world),
+      formatMountedCapabilities(world),
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -158,6 +179,7 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
         judge: judgeLlm,
         truth,
         skipJudges: Boolean(failure),
+        skipOptionalProductJudges: spec.skipOptionalProductJudges,
       });
     phase = 'grade';
     let graded = await scored();
@@ -209,8 +231,21 @@ async function run(spec: AttemptSpec): Promise<AttemptResult> {
       costUsd: trace.usage.costUsd,
       toolErrors: trace.tools.filter((call) => call.isError).length,
       firstReplySeconds: trace.firstReplySeconds,
+      firstReactionSeconds: trace.firstReactionSeconds,
       judgeCostUsd: judgeLlm.spent().costUsd,
       judgeTokens: judgeLlm.spent().tokens,
+      ...(hermetic && costScenarios.includes(definition.id)
+        ? {
+            reviewChat: trace.messages
+              .map((m) => ({
+                role: m.role,
+                text: replyText(m),
+                attachment: !!m.attachments?.length,
+              }))
+              .filter((m) => m.text || m.attachment),
+            approvalRoute: trace.approvals.map(({ action, status }) => ({ action, status })),
+          }
+        : {}),
       metrics: {
         modelUsage: trace.usage.requests ?? [],
         compactions: trace.compactions ?? 0,

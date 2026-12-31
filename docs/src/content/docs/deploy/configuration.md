@@ -51,6 +51,7 @@ For a direct source install, stop and start the Nod process. The desktop app doe
 | `DATABASE_POOL_MAX`       | The most database connections the server opens.                                                                                                                      | `6`                                                 |
 | `NOD_PUBLIC_URL`          | The exact origin you open Nod at. Remote origins require HTTPS and `NOD_AUTH_TOKEN`. No path, query, fragment, or user credentials. Loopback origins can use HTTP.   | `http://localhost:<PORT>`                           |
 | `NOD_PRIVACY_NOTICE_FILE` | A Markdown privacy notice served at `/privacy`.                                                                                                                      | No notice                                           |
+| `NOD_AUDIT_LOG`           | `false` disables structured JSON audit logs on stdout for authentication events, denials, and settings mutations.                                                    | Enabled                                             |
 
 App sign-in pages and callbacks use `NOD_PUBLIC_URL`, including through an SSH tunnel. See [Connect apps on the server](/deploy/self-host/#connect-apps-on-the-server). You can write `NOD_PUBLIC_URL` with or without the default port (`:443` for HTTPS, `:80` for HTTP). Nod uses the form without it. With an HTTP loopback `NOD_PUBLIC_URL` (such as the Docker default `http://localhost:4310`), Nod also accepts `localhost`, `127.0.0.1` and `[::1]` on that port. If Nod shows [This host is not permitted.](/deploy/troubleshooting/#this-host-is-not-permitted), the request's `Host` header does not match the configured host. Check the browser address and make sure your reverse proxy preserves the public `Host` header.
 
@@ -250,14 +251,15 @@ Local audio has a five-minute limit. A short passage can also exceed a local voi
 
 These values belong in `deployment/self-host/.env` and control Compose. They are separate from the application settings above.
 
-| Variable               | What it does                                                                                                                             | Default                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `COMPOSE_PROJECT_NAME` | Names this installation's containers and volumes. Changing it selects different data; use the restore procedure to move an installation. | Generated once by `setup.sh`; existing values are kept |
-| `NOD_BIND_ADDRESS`     | Host interface for the backend port. Keep loopback when using Caddy or another local proxy.                                              | `127.0.0.1`                                            |
-| `NOD_IMAGE_TAG`        | Tag assigned to the images built from your checked-out source. It does not download a published release.                                 | `local`                                                |
-| `NOD_SERVER_MEMORY`    | Server container's memory limit.                                                                                                         | `2g`                                                   |
-| `NOD_BROWSER_MEMORY`   | Browser container's memory limit.                                                                                                        | `3g`                                                   |
-| `NOD_WORKSPACE_MEMORY` | Workspace container's memory limit.                                                                                                      | `2g`                                                   |
+| Variable               | What it does                                                                                                                              | Default                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `COMPOSE_PROJECT_NAME` | Names this installation's containers and volumes. Changing it selects different data; use the restore procedure to move an installation.  | Generated once by `setup.sh`; existing values are kept |
+| `NOD_BIND_ADDRESS`     | Host interface for the backend port. Keep loopback when using Caddy or another local proxy.                                               | `127.0.0.1`                                            |
+| `NOD_DOCKER_SOCKET`    | Docker's socket on the host. `setup.sh` sets it for [rootless Docker](/deploy/troubleshooting/#nod-cannot-use-its-workspace-and-browser). | `/var/run/docker.sock`                                 |
+| `NOD_IMAGE_TAG`        | Tag assigned to the images built from your checked-out source. It does not download a published release.                                  | `local`                                                |
+| `NOD_SERVER_MEMORY`    | Server container's memory limit.                                                                                                          | `2g`                                                   |
+| `NOD_BROWSER_MEMORY`   | Browser container's memory limit.                                                                                                         | `3g`                                                   |
+| `NOD_WORKSPACE_MEMORY` | Workspace container's memory limit.                                                                                                       | `2g`                                                   |
 
 Compose sets `NOD_HOST`, `NOD_DATA_ROOT`, `WORKSPACE_CONTAINER`, `BROWSER_CONTAINER`, `NODE_ENV`, and `NOD_ENVIRONMENT` for its internal layout. These values override `.env` in the stack. Store data in the supplied volumes rather than changing container paths.
 

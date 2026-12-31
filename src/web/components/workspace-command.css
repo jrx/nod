@@ -18,7 +18,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 .workspace-command-line:hover code {
   text-decoration: underline;
@@ -34,13 +34,13 @@
   align-items: center;
   gap: 4px;
   margin-left: auto;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 .workspace-command-line > svg {
   flex-shrink: 0;
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .workspace-command-dialog {
   width: min(760px, calc(100vw - 32px));
@@ -49,14 +49,15 @@
   display: flex;
   gap: 12px;
   margin-bottom: 12px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
 }
 .workspace-command-result[data-state='failed'],
 .workspace-command-result[data-state='finished']:not([data-exit='0'], [data-exit='']) {
   color: var(--error);
 }
 .workspace-command-result span {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .workspace-command-line[data-state='interrupted'] .workspace-command-status,
 .workspace-command-result[data-state='interrupted'] {
@@ -67,9 +68,9 @@
   margin: 0;
   padding: 14px 16px;
   border-radius: 6px;
-  background: var(--surface-subtle);
+  background: var(--color-bg-subtle);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -77,17 +78,17 @@
 .workspace-command-output {
   max-height: 44dvh;
   overflow: auto;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
 }
 .workspace-command-output-title {
   margin: 20px 0 8px;
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
   font-weight: 500;
 }
 .workspace-command-dialog .workspace-command-empty {
   margin-bottom: 0;
-  font-size: var(--text-control);
-  color: var(--muted-foreground);
+  font-size: var(--font-size-body);
+  color: var(--color-text-tertiary);
 }
 
 .is-failed .workspace-command-status {

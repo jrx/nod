@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Copy, Eye, EyeOff } from './icons';
+import { CopyIcon, EyeIcon, EyeSlashIcon } from '../ui/icons';
 import type {
   VaultEntry,
   VaultEntryDetails,
@@ -16,16 +16,19 @@ import {
   VaultFields,
   type VaultSecretName,
 } from './vault-item-form';
+import { useSettingsDraft } from './settings-drafts';
 import { VaultBackButton, VaultEntryIcon, VaultSurface, VaultTitle } from './vault-surface';
+import { Button } from '../ui/button';
 import {
   AlertDialog,
-  Button,
+  DialogActions,
   DialogContent,
   DialogDescription,
   DialogTitle,
-  Loading,
-  Notice,
-} from './ui';
+} from '../ui/dialog';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
+import './vault-details.css';
 
 function hasChanges(form: HTMLFormElement, details: VaultEntryDetails) {
   const data = new FormData(form);
@@ -60,7 +63,7 @@ export function VaultDetails({
   visible?: boolean;
   autoFocus?: boolean;
   backLabel: string;
-  onClose(): void;
+  onClose(): boolean | void;
   onSaved(entry: VaultListEntry): void;
   onDeleted(id: string): void;
   children?: React.ReactNode | ((details: VaultEntryDetails) => React.ReactNode);
@@ -83,7 +86,6 @@ export function VaultDetails({
   const formId = useId();
   const bar = useRef<HTMLDivElement>(null);
   const editForm = useRef<HTMLFormElement>(null);
-  const editField = useRef('label');
   const footer = useRef<HTMLDivElement>(null);
   const previousDeleting = useRef(deleting);
   const active = useRef(false);
@@ -180,10 +182,7 @@ export function VaultDetails({
   }, [deleting]);
 
   useEffect(() => {
-    if (editing)
-      editForm.current
-        ?.querySelector<HTMLInputElement>(`input[name="${editField.current}"]`)
-        ?.focus();
+    if (editing) editForm.current?.querySelector<HTMLInputElement>('input[name="label"]')?.focus();
   }, [editing]);
 
   useEffect(() => {
@@ -197,23 +196,36 @@ export function VaultDetails({
     setEditing(false);
   }
 
+  useSettingsDraft(`vault-edit-${entry.id}`, {
+    changes:
+      editing && dirty && details
+        ? [{ label: 'Vault', before: details.label, after: 'Unsaved edits' }]
+        : [],
+    busy: saving,
+    inline: true,
+    save: persist,
+    discard: discardChanges,
+  });
+
   async function saveChanges(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (
-      !details ||
-      saving ||
-      deleting ||
-      !active.current ||
-      !event.currentTarget.reportValidity() ||
-      !hasChanges(event.currentTarget, details)
-    )
-      return;
-    const data = new FormData(event.currentTarget);
+    await persist();
+  }
+
+  async function persist() {
+    const form = editForm.current;
+    if (!details || saving || deleting || !active.current || !form) return false;
+    if (!hasChanges(form, details)) {
+      discardChanges();
+      return true;
+    }
+    if (!form.reportValidity()) return false;
+    const data = new FormData(form);
     const expiry = isCard ? parseCardExpiry(data.get('expiry')) : null;
     if (isCard && !expiry) {
       setError('Enter an expiry date as MM / YYYY.');
       editForm.current?.querySelector<HTMLInputElement>('input[name="expiry"]')?.focus();
-      return;
+      return false;
     }
     const username = String(data.get('username') ?? '');
     const cardholder = String(data.get('cardholder') ?? '');
@@ -265,7 +277,7 @@ export function VaultDetails({
       });
       body = '';
       const updated = await pending;
-      if (!current()) return;
+      if (!current()) return false;
       if (
         updated.id !== entry.id ||
         updated.kind !== details.kind ||
@@ -282,6 +294,7 @@ export function VaultDetails({
       setEditing(false);
       setNotice(isCard ? 'Card updated.' : 'Login updated.');
       onSaved(updated.kind === 'card' ? updated : { ...updated, username });
+      return true;
     } catch (error) {
       if (current())
         setError(
@@ -291,6 +304,7 @@ export function VaultDetails({
               ? 'This card could not be updated. Try again.'
               : 'This login could not be updated. Try again.',
         );
+      return false;
     } finally {
       body = '';
       if (current()) {
@@ -396,12 +410,9 @@ export function VaultDetails({
     return (
       <>
         {value === undefined ? (
-          editableValue(
-            name,
-            <span className="vault-password-mask" aria-label={`${label} hidden`}>
-              {mask}
-            </span>,
-          )
+          <span className="vault-password-mask" aria-label={`${label} hidden`}>
+            {mask}
+          </span>
         ) : (
           <span className="vault-detail-value vault-password-visible">{value}</span>
         )}
@@ -409,7 +420,7 @@ export function VaultDetails({
           <Button
             type="button"
             variant="ghost"
-            size="icon"
+            square
             aria-label={`${value === undefined ? 'Show' : 'Hide'} ${label.toLowerCase()}`}
             aria-pressed={value !== undefined}
             disabled={saving || (value === undefined && busy !== null)}
@@ -417,17 +428,17 @@ export function VaultDetails({
               value === undefined ? void performAction('show', name) : hideRevealed()
             }
           >
-            {value === undefined ? <Eye size={16} /> : <EyeOff size={16} />}
+            {value === undefined ? <EyeIcon /> : <EyeSlashIcon />}
           </Button>
           <Button
             type="button"
             variant="ghost"
-            size="icon"
+            square
             aria-label={`Copy ${label.toLowerCase()}`}
             disabled={saving || busy !== null}
             onClick={() => void performAction('copy', name)}
           >
-            <Copy size={16} aria-hidden="true" />
+            <CopyIcon aria-hidden="true" />
           </Button>
         </div>
       </>
@@ -441,29 +452,12 @@ export function VaultDetails({
       return;
     }
     hideSecrets();
-    onClose();
+    return onClose();
   }
 
-  function startEditing(field = 'label') {
+  function startEditing() {
     hideRevealed();
-    editField.current = field;
     setEditing(true);
-  }
-
-  function editableValue(field: string, value: React.ReactNode) {
-    const label = `Edit ${field === 'label' ? 'name' : field === 'username' ? identityName.toLowerCase() : field === 'authenticatorKey' ? 'authenticator key' : field}`;
-    return (
-      <button
-        type="button"
-        className="vault-detail-value vault-field-edit"
-        title={label}
-        data-vault-field={field}
-        onClick={() => startEditing(field)}
-      >
-        <span className="sr-only">{label}: </span>
-        {value}
-      </button>
-    );
   }
 
   const host = entry.kind === 'login' ? originLabel(entry.origin) : '';
@@ -473,12 +467,12 @@ export function VaultDetails({
     <Button
       type="button"
       variant="ghost"
-      size="icon"
+      square
       aria-label={`Copy ${label.toLowerCase()}`}
       disabled={saving || busy !== null}
       onClick={onClick}
     >
-      <Copy size={16} aria-hidden="true" />
+      <CopyIcon aria-hidden="true" />
     </Button>
   );
   const field = (label: string, value: React.ReactNode, actions?: React.ReactNode) => (
@@ -498,36 +492,46 @@ export function VaultDetails({
         <div className="vault-bar-actions">
           {editing ? (
             <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={saving}
-                onClick={discardChanges}
-              >
+              <Button type="button" variant="ghost" disabled={saving} onClick={discardChanges}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" form={formId} disabled={saving || !dirty}>
+              <Button type="submit" form={formId} disabled={saving || !dirty}>
                 {saving ? 'Saving…' : 'Save'}
               </Button>
             </>
           ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-vault-edit
-              disabled={!details || saving}
-              onClick={() => startEditing()}
-            >
-              Edit
-            </Button>
+            <>
+              {(details || detailsError) && (
+                <Button
+                  ref={deleteTrigger}
+                  type="button"
+                  variant="secondary"
+                  className="vault-delete"
+                  disabled={saving}
+                  onClick={() => {
+                    hideSecrets();
+                    setDeleting(true);
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                data-vault-edit
+                disabled={!details || saving}
+                onClick={startEditing}
+              >
+                Edit
+              </Button>
+            </>
           )}
         </div>
       </div>
       <div className="vault-hero">
         <span className="vault-hero-icon" aria-hidden="true">
-          <VaultEntryIcon entry={entry} size={56} />
+          <VaultEntryIcon entry={entry} size="xl" />
         </span>
         <VaultTitle>{name}</VaultTitle>
         <p>
@@ -549,7 +553,7 @@ export function VaultDetails({
                 : `This ${item} could not be opened. Try again.`}
             </Notice>
             {!unreadable && (
-              <Button variant="outline" onClick={() => void loadDetails()}>
+              <Button variant="secondary" onClick={() => void loadDetails()}>
                 Try again
               </Button>
             )}
@@ -573,10 +577,9 @@ export function VaultDetails({
         <div className="vault-inset">
           {field(
             identityName,
-            editableValue(
-              details.kind === 'card' ? 'cardholder' : 'username',
-              details.kind === 'card' ? details.cardholder : details.username || '—',
-            ),
+            <span className="vault-detail-value">
+              {details.kind === 'card' ? details.cardholder : details.username || '—'}
+            </span>,
             copyButton(identityName, () => void performAction('identity')),
           )}
           {details.kind === 'card' ? (
@@ -587,26 +590,27 @@ export function VaultDetails({
               )}
               {field(
                 'Expiry date',
-                editableValue('expiry', formatCardExpiry(details.expiryMonth, details.expiryYear)),
+                <span className="vault-detail-value">
+                  {formatCardExpiry(details.expiryMonth, details.expiryYear)}
+                </span>,
               )}
             </>
           ) : (
             <>
               {field(
                 'Password',
-                details.hasPassword === false
-                  ? editableValue('password', <span className="vault-secret-empty">Not saved</span>)
-                  : secretControls('password', 'Password', '••••••••'),
+                details.hasPassword === false ? (
+                  <span className="vault-secret-empty">Not saved</span>
+                ) : (
+                  secretControls('password', 'Password', '••••••••')
+                ),
               )}
               {field(
                 'Authenticator',
-                editableValue(
-                  'authenticatorKey',
-                  details.hasAuthenticator ? (
-                    'Saved'
-                  ) : (
-                    <span className="vault-secret-empty">Not saved</span>
-                  ),
+                details.hasAuthenticator ? (
+                  <span className="vault-detail-value">Saved</span>
+                ) : (
+                  <span className="vault-secret-empty">Not saved</span>
                 ),
               )}
             </>
@@ -618,20 +622,6 @@ export function VaultDetails({
         {notice}
       </p>
       {details && !editing && (typeof children === 'function' ? children(details) : children)}
-      {(details || detailsError) && (
-        <button
-          ref={deleteTrigger}
-          type="button"
-          className="vault-delete"
-          disabled={saving}
-          onClick={() => {
-            hideSecrets();
-            setDeleting(true);
-          }}
-        >
-          Delete {item}
-        </button>
-      )}
       <AlertDialog
         open={deleting}
         onOpenChange={(open) => {
@@ -649,9 +639,9 @@ export function VaultDetails({
           <DialogTitle>Delete this {item}?</DialogTitle>
           <DialogDescription>{removal}</DialogDescription>
           {error && <Notice>{error}</Notice>}
-          <div ref={footer} className="vault-confirm-actions">
+          <DialogActions ref={footer}>
             <Button
-              variant="outline"
+              variant="secondary"
               disabled={saving}
               onClick={() => {
                 setError('');
@@ -663,7 +653,7 @@ export function VaultDetails({
             <Button variant="destructive" disabled={saving} onClick={() => void remove()}>
               {saving ? 'Deleting…' : `Delete ${item}`}
             </Button>
-          </div>
+          </DialogActions>
         </DialogContent>
       </AlertDialog>
     </VaultSurface>

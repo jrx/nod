@@ -3,27 +3,27 @@ import type { Connection } from '../../shared/contracts';
 import { errorMessage } from '../lib/api';
 import { connectionIdentity, connectionIssue } from '../lib/secondary-pages';
 import {
-  CircleAlert,
-  CircleCheck,
-  LoaderCircle,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Unlink,
-  UserRound,
-} from './icons';
+  WarningCircleIcon,
+  CircleNotchIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  ArrowsClockwiseIcon,
+  LinkBreakIcon,
+} from '../ui/icons';
 import { ServiceLogo } from './service-logo';
+import { Button } from '../ui/button';
 import {
   AlertDialog,
-  Button,
   Dialog,
+  DialogActions,
   DialogContent,
   DialogDescription,
   DialogTitle,
-  Field,
-  Input,
-  Notice,
-} from './ui';
+} from '../ui/dialog';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
+import { Notice } from '../ui/notice';
+import './app-account-manager.css';
 
 function accountLabel(account: Connection) {
   const identity = connectionIdentity(account);
@@ -37,6 +37,8 @@ export function AppAccountManager({
   suspended = false,
   busy,
   error,
+  warnings,
+  onDismissWarning,
   titleRef,
   onDismissError,
   onClose,
@@ -50,6 +52,8 @@ export function AppAccountManager({
   suspended?: boolean;
   busy: boolean;
   error?: string;
+  warnings?: Array<{ id: string; message: string }>;
+  onDismissWarning?(id: string): void;
   titleRef?: RefObject<HTMLHeadingElement | null>;
   onDismissError(): void;
   onClose(): void;
@@ -182,7 +186,7 @@ export function AppAccountManager({
           finalFocus={false}
         >
           <div className="dialog-heading app-manage-heading">
-            {group && <ServiceLogo {...group.service} size={28} />}
+            {group && <ServiceLogo {...group.service} size="lg" />}
             <DialogTitle ref={title} tabIndex={-1}>
               {group?.service.name} accounts
             </DialogTitle>
@@ -192,6 +196,13 @@ export function AppAccountManager({
               <Notice onDismiss={onDismissError}>{error}</Notice>
             </div>
           )}
+          {warnings?.map((entry) => (
+            <div key={entry.id} data-analytics-private>
+              <Notice kind="info" onDismiss={() => onDismissWarning?.(entry.id)}>
+                {entry.message}
+              </Notice>
+            </div>
+          ))}
           <div className="app-manage-accounts" role="list">
             {group?.accounts.map((account) => {
               const identity = connectionIdentity(account);
@@ -199,9 +210,6 @@ export function AppAccountManager({
               const label = accountLabel(account);
               return (
                 <div className="compact-account" key={account.connectionId} role="listitem">
-                  <span className="app-account-avatar" aria-hidden="true">
-                    <UserRound size={18} />
-                  </span>
                   <div className="compact-account-details" data-analytics-private>
                     <span className="compact-account-name">{identity.primary}</span>
                     {identity.secondary && (
@@ -211,11 +219,7 @@ export function AppAccountManager({
                       className="app-account-status"
                       data-attention={Boolean(issue) || undefined}
                     >
-                      {issue ? (
-                        <CircleAlert size={12} aria-hidden="true" />
-                      ) : (
-                        <CircleCheck size={12} aria-hidden="true" />
-                      )}
+                      {issue && <WarningCircleIcon size="xs" aria-hidden="true" />}
                       {issue ?? 'Connected'}
                     </span>
                   </div>
@@ -223,19 +227,19 @@ export function AppAccountManager({
                     {account.canReconnect && (
                       <Button
                         variant="ghost"
-                        size="icon"
+                        square
                         className="account-reconnect"
                         aria-label={`Reconnect ${label} to ${account.name}`}
                         title={`Reconnect ${label}`}
                         disabled={busy || editingName}
                         onClick={() => onConnect(account, false)}
                       >
-                        <RefreshCw size={16} aria-hidden="true" />
+                        <ArrowsClockwiseIcon aria-hidden="true" />
                       </Button>
                     )}
                     <Button
                       variant="ghost"
-                      size="icon"
+                      square
                       className="account-disconnect"
                       data-disconnect-account={account.connectionId}
                       aria-label={`Disconnect ${label} from ${account.name}`}
@@ -247,7 +251,7 @@ export function AppAccountManager({
                         setSelected(account);
                       }}
                     >
-                      <Unlink size={16} aria-hidden="true" />
+                      <LinkBreakIcon aria-hidden="true" />
                     </Button>
                   </div>
                 </div>
@@ -274,10 +278,10 @@ export function AppAccountManager({
                   <Notice>{renameError}</Notice>
                 </div>
               )}
-              <div className="dialog-actions">
+              <DialogActions>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   disabled={savingName}
                   onClick={finishRenaming}
                 >
@@ -289,37 +293,36 @@ export function AppAccountManager({
                 >
                   {savingName ? 'Saving…' : 'Save'}
                 </Button>
-              </div>
+              </DialogActions>
             </form>
           )}
           {!editingName && (onRename || showAddAccount) && (
-            <div className="dialog-actions app-manage-actions">
+            <DialogActions className="app-manage-actions">
               {onRename && group && (
                 <Button
                   ref={renameButton}
-                  variant="outline"
+                  variant="secondary"
                   disabled={busy}
                   onClick={() => setNameDraft(group.service.name)}
                 >
-                  <Pencil size={16} aria-hidden="true" />
+                  <PencilSimpleIcon aria-hidden="true" />
                   Rename
                 </Button>
               )}
               {showAddAccount && (
                 <Button
-                  data-add-account
                   disabled={busy || addAccount?.status === 'not_configured'}
                   onClick={() => addAccount && onConnect(addAccount, true)}
                 >
                   {busy ? (
-                    <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                    <CircleNotchIcon className="spin" aria-hidden="true" />
                   ) : (
-                    <Plus size={16} aria-hidden="true" />
+                    <PlusIcon aria-hidden="true" />
                   )}
                   Add account
                 </Button>
               )}
-            </div>
+            </DialogActions>
           )}
         </DialogContent>
       </Dialog>
@@ -354,11 +357,10 @@ export function AppAccountManager({
               <Notice>{disconnectError}</Notice>
             </div>
           )}
-          <div className="app-disconnect-actions">
+          <DialogActions>
             <Button
               ref={keepAccount}
-              data-keep-account
-              variant="outline"
+              variant="secondary"
               disabled={disconnecting}
               onClick={() => setSelected(undefined)}
             >
@@ -371,7 +373,7 @@ export function AppAccountManager({
             >
               {disconnecting ? 'Disconnecting…' : 'Disconnect'}
             </Button>
-          </div>
+          </DialogActions>
         </DialogContent>
       </AlertDialog>
     </>

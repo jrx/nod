@@ -3,18 +3,18 @@
   gap: 16px;
 }
 .ob-personal-muted {
-  color: var(--muted-foreground);
-  font-size: var(--text-control);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-body);
 }
 .ob-personal-manage {
-  color: var(--muted-foreground);
+  color: var(--color-text-tertiary);
 }
 .ob-personal-retry {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
 }
 .connect-row > .ob-personal-retry {
   flex-basis: 100%;

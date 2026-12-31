@@ -1,6 +1,7 @@
 import {
   Suspense,
   createContext,
+  type ComponentType,
   lazy,
   useContext,
   useEffect,
@@ -12,40 +13,42 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { ContextMenu } from '@base-ui/react/context-menu';
 import type { Activity, Schedule, Task } from '../../shared/contracts';
 import { botEmojis, pickBotName, type BotOpenSource } from '../../shared/bot-profile';
 import { defaultNodClayAvatar, parseClayAvatar, pickBotClayAvatar } from '../../shared/clay-avatar';
-import { api, errorMessage } from '../lib/api';
-import { botActivity, botPath, botsChanged, toast, type Bot } from '../lib/bots';
+import { botActivity, botPath, botsChanged, type Bot } from '../lib/bots';
 import { clayRoles } from '../lib/clay-avatar';
 import {
-  Blocks,
-  FileText,
-  LoaderCircle,
-  Plus,
-  Send,
-  Settings,
-  X,
+  SquaresFourIcon,
+  FileTextIcon,
+  CircleNotchIcon,
+  PlusIcon,
+  PaperPlaneTiltIcon,
+  GearIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+  XIcon,
   type IconComponent,
-} from './common-icons';
-import { Tooltip } from './tooltip';
+} from '../ui/common-icons';
+import { Tooltip } from '../ui/tooltip';
 import { NodAvatar, BotAvatar } from './bot-avatar';
 import { LiveLine } from './live-line';
 import { sidebarItems } from '../lib/navigation';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  Loading,
-  Notice,
-} from './ui';
-import { sortSchedules, sortWork, type WorkView } from './bot-work';
+import { Button } from '../ui/button';
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
+import { Loading } from '../ui/loading';
+import { ActionMenuItem, ActionMenuPopup } from '../ui/action-menu';
+import { sortSchedules, sortWork, type WorkDialogProps, type WorkView } from './bot-work';
+import { RemoveBotDialog } from './remove-bot-dialog';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
+import { desktopSettingsAvailable } from '../lib/desktop';
+import './bots.css';
+const DesktopUpdateButton = lazy(() =>
+  import('./desktop-update-button').then((module) => ({ default: module.DesktopUpdateButton })),
+);
 
 const EditBotDialog = lazy(() =>
   import('./bot-settings').then((m) => ({ default: m.EditBotDialog })),
@@ -55,14 +58,6 @@ const CreateBotDialog = lazy(() =>
 );
 const BotPanelContent = lazy(() =>
   import('./bot-settings').then((m) => ({ default: m.BotPanelContent })),
-);
-const WorkDialog = lazy(() =>
-  Promise.all([
-    import('./work-dialog'),
-    import.meta.env?.SSR === false && import('../pages/tasks.css'),
-    import.meta.env?.SSR === false && import('./models.css'),
-    import.meta.env?.SSR === false && import('./workspace-command.css'),
-  ]).then(([m]) => m),
 );
 
 function plain(event: MouseEvent) {
@@ -76,122 +71,8 @@ function botLine(bot: Bot) {
   return last.from === 'owner' ? `You: ${last.text}` : last.text;
 }
 
-export function Toasts() {
-  const [text, setText] = useState('');
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const show = (event: Event) => {
-      setText((event as CustomEvent<string>).detail);
-      setOpen(true);
-      clearTimeout(timer);
-      timer = setTimeout(() => setOpen(false), 2400);
-    };
-    window.addEventListener('nod:toast', show);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('nod:toast', show);
-    };
-  }, []);
-  return text ? (
-    <div
-      className="bot-toast"
-      role="status"
-      data-open={open || undefined}
-      onTransitionEnd={(event) => {
-        if (!open && event.propertyName === 'opacity') setText('');
-      }}
-    >
-      {text}
-    </div>
-  ) : null;
-}
-
 export function newBot(source: BotOpenSource) {
   window.dispatchEvent(new CustomEvent<BotOpenSource>('nod:new-bot', { detail: source }));
-}
-
-async function removeBot(id: string) {
-  await api(`/api/bots/${id}`, { method: 'DELETE' });
-  botsChanged();
-}
-
-function ContextMenu({
-  bot,
-  point,
-  onClose,
-  onEdit,
-  onRemove,
-}: {
-  bot: Bot;
-  point: { x: number; y: number };
-  onClose(): void;
-  onEdit(): void;
-  onRemove(): void;
-}) {
-  const menu = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState(point);
-  useLayoutEffect(() => {
-    const element = menu.current;
-    if (!element) return;
-    setPosition({
-      x: Math.min(point.x, window.innerWidth - element.offsetWidth - 8),
-      y: Math.min(point.y, window.innerHeight - element.offsetHeight - 8),
-    });
-    element.querySelector<HTMLButtonElement>('button')?.focus();
-  }, [point]);
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node)) onClose();
-    };
-    const key = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onClose();
-    };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', key, true);
-    window.addEventListener('scroll', onClose, true);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('keydown', key, true);
-      window.removeEventListener('scroll', onClose, true);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose]);
-  return createPortal(
-    <div
-      ref={menu}
-      className="bot-context"
-      role="menu"
-      aria-label={`${bot.name} options`}
-      style={{ left: position.x, top: position.y }}
-    >
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          onClose();
-          onEdit();
-        }}
-      >
-        Edit nod
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="danger"
-        onClick={() => {
-          onClose();
-          onRemove();
-        }}
-      >
-        Remove {bot.name}
-      </button>
-    </div>,
-    document.body,
-  );
 }
 
 const navBleed = 1.4;
@@ -275,46 +156,10 @@ function BotScroll({ children }: { children: ReactNode }) {
   );
 }
 
-function RemoveBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function remove() {
-    setBusy(true);
-    setError('');
-    try {
-      await removeBot(bot.id);
-      toast(`Removed ${bot.name}`);
-      onClose();
-    } catch (cause) {
-      setError(errorMessage(cause));
-      setBusy(false);
-    }
-  }
-  return (
-    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="delete-plan-dialog">
-        <DialogTitle>Remove {bot.name}?</DialogTitle>
-        <DialogDescription>
-          Stops its chat and work, and deletes its schedules. Its files and the notes it saved stay.
-        </DialogDescription>
-        {error && <Notice kind="error">{error}</Notice>}
-        <div className="delete-plan-actions">
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
-            {busy ? 'Removing…' : 'Remove'}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 const sidebarIcons: Partial<Record<(typeof sidebarItems)[number]['path'], IconComponent>> = {
-  '/apps': Blocks,
-  '/channels': Send,
-  '/artifacts': FileText,
+  '/apps': SquaresFourIcon,
+  '/channels': PaperPlaneTiltIcon,
+  '/artifacts': FileTextIcon,
 };
 const sidebarFootItems = sidebarItems.flatMap((item) => {
   const icon = sidebarIcons[item.path];
@@ -330,7 +175,6 @@ export function BotNav({
   nodUnread,
   nodWorking,
   path,
-  settingsActive,
   unread,
   onNavigate,
   onSettings,
@@ -344,15 +188,13 @@ export function BotNav({
   nodUnread: boolean;
   nodWorking: boolean;
   path: string;
-  settingsActive: boolean;
   unread(bot: Bot): boolean;
   onNavigate(path: string): void;
-  onSettings(): void;
+  onSettings(trigger: HTMLElement): void;
   rail?: boolean;
 }) {
   const known = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
-  const [menu, setMenu] = useState<{ bot: Bot; point: { x: number; y: number } }>();
   const [editing, setEditing] = useState<Bot>();
   const [removing, setRemoving] = useState<Bot>();
   const ids = bots.map((bot) => bot.id).join();
@@ -405,19 +247,17 @@ export function BotNav({
     };
     requestAnimationFrame(focus);
   };
-  const openMenu = (bot: Bot, point: { x: number; y: number }) => setMenu({ bot, point });
   return (
     <nav className="bot-nav" aria-label="Chats">
       <div className="bot-top">
-        <Button variant="ghost" size="icon" aria-label="New nod" onClick={() => newBot('sidebar')}>
-          <Plus size={16} aria-hidden="true" />
+        <Button variant="ghost" square aria-label="New nod" onClick={() => newBot('sidebar')}>
+          <PlusIcon aria-hidden="true" />
         </Button>
       </div>
       <Tooltip
         content={rail ? 'Nod' : undefined}
         detail={nodLine || 'Ask me anything'}
         side="right"
-        delay={500}
       >
         <a
           href="/"
@@ -463,58 +303,59 @@ export function BotNav({
                     data-bot-id={bot.id}
                     className={fresh.has(bot.id) ? 'bot-fresh' : ''}
                   >
-                    <Tooltip
-                      content={rail ? bot.name : undefined}
-                      detail={botLine(bot)}
-                      side="right"
-                      delay={500}
-                    >
-                      <a
-                        href={botPath(bot.id)}
-                        className="bot-item"
-                        aria-current={active ? 'page' : undefined}
-                        onClick={chatLink(botPath(bot.id))}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          openMenu(bot, { x: event.clientX, y: event.clientY });
-                        }}
-                        onKeyDown={(event: KeyboardEvent) => {
-                          if (
-                            event.key !== 'ContextMenu' &&
-                            !(event.shiftKey && event.key === 'F10')
-                          )
-                            return;
-                          event.preventDefault();
-                          const box = event.currentTarget.getBoundingClientRect();
-                          openMenu(bot, { x: box.left + 24, y: box.bottom });
-                        }}
+                    <ContextMenu.Root>
+                      <Tooltip
+                        content={rail ? bot.name : undefined}
+                        detail={botLine(bot)}
+                        side="right"
                       >
-                        <BotAvatar
-                          name={bot.name}
-                          avatar={bot.avatar}
-                          status={bot.status}
-                          paused={bot.status === 'idle'}
-                          bleed={navBleed}
-                        />
-                        <span className="bot-meta">
-                          <span className="bot-name">{bot.name}</span>
-                          <span className={`bot-sub${isUnread ? ' bot-sub-unread' : ''}`}>
-                            {bot.status === 'working' ? (
-                              <LiveLine item={live} history={false} />
-                            ) : (
-                              botLine(bot)
-                            )}
+                        <ContextMenu.Trigger
+                          render={
+                            <a
+                              href={botPath(bot.id)}
+                              className="bot-item"
+                              aria-current={active ? 'page' : undefined}
+                              onClick={chatLink(botPath(bot.id))}
+                            />
+                          }
+                        >
+                          <BotAvatar
+                            name={bot.name}
+                            avatar={bot.avatar}
+                            status={bot.status}
+                            paused={bot.status === 'idle'}
+                            bleed={navBleed}
+                          />
+                          <span className="bot-meta">
+                            <span className="bot-name">{bot.name}</span>
+                            <span className={`bot-sub${isUnread ? ' bot-sub-unread' : ''}`}>
+                              {bot.status === 'working' ? (
+                                <LiveLine item={live} history={false} />
+                              ) : (
+                                botLine(bot)
+                              )}
+                            </span>
                           </span>
-                        </span>
-                        {bot.status === 'working' && <span className="sr-only">Working</span>}
-                        {bot.status === 'needs_you' && <span className="sr-only">Needs you</span>}
-                        {isUnread && (
-                          <span className="bot-dot" style={dotColor(bot.avatar)}>
-                            <span className="sr-only">Unread</span>
-                          </span>
-                        )}
-                      </a>
-                    </Tooltip>
+                          {bot.status === 'working' && <span className="sr-only">Working</span>}
+                          {bot.status === 'needs_you' && <span className="sr-only">Needs you</span>}
+                          {isUnread && (
+                            <span className="bot-dot" style={dotColor(bot.avatar)}>
+                              <span className="sr-only">Unread</span>
+                            </span>
+                          )}
+                        </ContextMenu.Trigger>
+                      </Tooltip>
+                      <ActionMenuPopup label={`${bot.name} options`} align="start" sideOffset={0}>
+                        <ActionMenuItem onClick={() => setEditing(bot)}>
+                          <PencilSimpleIcon size="nav" aria-hidden="true" />
+                          Edit nod
+                        </ActionMenuItem>
+                        <ActionMenuItem destructive onClick={() => setRemoving(bot)}>
+                          <TrashIcon size="nav" aria-hidden="true" />
+                          Remove {bot.name}
+                        </ActionMenuItem>
+                      </ActionMenuPopup>
+                    </ContextMenu.Root>
                   </li>
                 );
               })}
@@ -531,29 +372,24 @@ export function BotNav({
             aria-current={path === item.path ? 'page' : undefined}
             onClick={link(item.path)}
           >
-            <item.icon size={16} aria-hidden="true" />
+            <item.icon size="nav" aria-hidden="true" />
             <span>{item.label}</span>
           </a>
         ))}
         <button
           type="button"
           className="bot-foot-item"
-          aria-current={settingsActive ? 'page' : undefined}
-          onClick={onSettings}
+          onClick={(event) => onSettings(event.currentTarget)}
         >
-          <Settings size={16} aria-hidden="true" />
+          <GearIcon size="nav" aria-hidden="true" />
           <span>Settings</span>
         </button>
+        {desktopSettingsAvailable() && (
+          <Suspense fallback={null}>
+            <DesktopUpdateButton rail={rail} />
+          </Suspense>
+        )}
       </div>
-      {menu && (
-        <ContextMenu
-          bot={menu.bot}
-          point={menu.point}
-          onClose={() => setMenu(undefined)}
-          onEdit={() => setEditing(menu.bot)}
-          onRemove={() => setRemoving(menu.bot)}
-        />
-      )}
       {editing && (
         <Suspense fallback={<PendingDialog onClose={() => setEditing(undefined)} />}>
           <EditBotDialog key={editing.id} bot={editing} onClose={() => setEditing(undefined)} />
@@ -607,7 +443,7 @@ export function ChatTop({
                 </>
               ) : (
                 <>
-                  <LoaderCircle size={12} className="spin" aria-hidden="true" />
+                  <CircleNotchIcon size="xs" className="spin" aria-hidden="true" />
                   {panel.running} running
                 </>
               )}
@@ -669,12 +505,16 @@ const PanelContext = createContext<{
   toggle(): void;
   needs: number;
   running: number;
+  open: Task[];
 }>({
   shown: false,
   toggle() {},
   needs: 0,
   running: 0,
+  open: [],
 });
+
+export const usePanel = () => useContext(PanelContext);
 
 function useFirstWork(
   chat: string,
@@ -717,6 +557,7 @@ export function PanelProvider({
   tasks,
   activity,
   onAsk,
+  workDialog: WorkDialog,
   children,
 }: {
   path: string;
@@ -727,6 +568,7 @@ export function PanelProvider({
   tasks: Task[];
   activity: Activity[];
   onAsk(text: string): void;
+  workDialog: ComponentType<WorkDialogProps>;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -793,7 +635,9 @@ export function PanelProvider({
     };
   }, [available]);
   return (
-    <PanelContext.Provider value={{ shown, toggle, needs, running: work.open.length - needs }}>
+    <PanelContext.Provider
+      value={{ shown, toggle, needs, running: work.open.length - needs, open: work.open }}
+    >
       {children}
       {(shown || leavingFrom === path) && (
         <BotPanel
@@ -854,8 +698,8 @@ function BotPanel({
     return () => document.removeEventListener('keydown', key);
   }, [onClose, dialogOpen]);
   const close = (
-    <Button variant="ghost" size="icon" aria-label="Close settings" onClick={onClose}>
-      <X size={16} aria-hidden="true" />
+    <Button variant="ghost" square aria-label="Close settings" onClick={onClose}>
+      <XIcon aria-hidden="true" />
     </Button>
   );
   return (

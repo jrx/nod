@@ -1,0 +1,53 @@
+.action-menu-surface {
+  width: max-content;
+  min-width: 120px;
+  padding: 6px;
+  border-radius: 16px;
+  max-width: min(280px, calc(100vw - 24px), var(--available-width, 100vw));
+  max-height: min(360px, var(--available-height, calc(100dvh - 24px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-app-region: no-drag;
+}
+.action-menu-item {
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.action-menu-item > span {
+  min-width: 0;
+}
+.action-menu-item > svg,
+.action-menu-item > img {
+  flex: none;
+}
+.action-menu-item > svg {
+  color: var(--color-text-tertiary);
+}
+.action-menu-item small {
+  display: block;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+}
+.action-menu-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.action-menu-check {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+}
+.action-menu-item[data-destructive] {
+  color: var(--destructive-text);
+}
+.action-menu-item[data-destructive] > svg {
+  color: inherit;
+}
+@media (max-width: 640px), (any-pointer: coarse) {
+  .action-menu-item {
+    min-height: 44px;
+  }
+}

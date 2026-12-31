@@ -1,5 +1,6 @@
-import { X } from './icons';
-import { Button } from './ui';
+import { XIcon } from '../ui/icons';
+import { Button } from '../ui/button';
+import { SettingRow } from '../ui/setting-row';
 
 export function KeepOutList({
   title,
@@ -18,23 +19,18 @@ export function KeepOutList({
 }) {
   return (
     <>
-      <div className="account-preference-row">
-        <span>{title}</span>
-      </div>
-      <p className="field-hint">{hint}</p>
+      <SettingRow label={title} description={hint} />
       {items.map((item) => (
-        <div key={item} className="account-preference-row">
-          <span className="local-files-keep-out">{item}</span>
+        <SettingRow key={item} label={item}>
           <Button
             variant="ghost"
-            size="sm"
             aria-label={removeLabel(item)}
             disabled={disabled}
             onClick={() => onRemove(item)}
           >
-            <X size={14} aria-hidden="true" />
+            <XIcon size="sm" aria-hidden="true" />
           </Button>
-        </div>
+        </SettingRow>
       ))}
     </>
   );

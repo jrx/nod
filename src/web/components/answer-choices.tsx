@@ -1,6 +1,4 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Radio } from '@base-ui/react/radio';
-import { RadioGroup } from '@base-ui/react/radio-group';
 import { choiceAnswerText } from '../../shared/answer-text';
 import type {
   AnswerChoices as AnswerChoicesValue,
@@ -10,7 +8,8 @@ import type { Message } from '../../shared/contracts';
 import { errorMessage } from '../lib/api';
 import { analyticsForCurrentSession, observeAnalyticsView } from '../lib/analytics';
 import { ChoiceBadge, ChoiceCopy, ChoiceAnswer } from './choice';
-import { PenLine } from './common-icons';
+import { PencilSimpleIcon } from '../ui/common-icons';
+import './answer-choices.css';
 
 export interface AnswerChoicesProps {
   choices: AnswerChoicesValue;
@@ -51,7 +50,7 @@ export function AnswerChoices({
   const { multiple, options } = choices;
   const locked = disabled || busy;
   const typed = text.trim();
-  const picked = options.filter((option) => selected.includes(option.id) && (multiple || !typed));
+  const picked = options.filter((option) => selected.includes(option.id));
   const count = picked.length + (typed ? 1 : 0);
 
   useEffect(() => {
@@ -118,10 +117,6 @@ export function AnswerChoices({
     if (mounted.current) setBusy(false);
   }
 
-  function finish() {
-    void answer(picked, typed);
-  }
-
   async function dismiss() {
     if (!onDismiss || locked || pending.current) return;
     const focused = document.activeElement;
@@ -158,9 +153,8 @@ export function AnswerChoices({
   return (
     <section
       ref={root}
-      className="action-card answer-choices choice-card"
+      className="action-card answer-choices"
       data-analytics-private
-      data-question-id={question.id}
       aria-labelledby={`${id}-question`}
       aria-busy={busy}
     >
@@ -180,67 +174,36 @@ export function AnswerChoices({
       )}
       <div
         className="choice-card-list"
-        role={multiple ? 'group' : undefined}
-        aria-labelledby={multiple && title ? `${id}-question` : undefined}
+        role="group"
+        aria-labelledby={title ? `${id}-question` : undefined}
       >
-        {multiple ? (
-          options.map((option, index) => {
-            const on = picked.includes(option);
-            return (
-              <button
-                key={option.id}
-                type="button"
-                className="answer-choice choice-card-row"
-                data-chosen={on || undefined}
-                aria-pressed={on}
-                aria-disabled={locked}
-                onClick={() => {
-                  if (unavailable.current || pending.current) return;
-                  setError('');
-                  setSelected((current) =>
-                    on ? current.filter((value) => value !== option.id) : [...current, option.id],
-                  );
-                }}
-              >
-                <ChoiceBadge index={index} on={on} />
-                <ChoiceCopy label={choiceAnswerText([option])} />
-              </button>
-            );
-          })
-        ) : (
-          <RadioGroup
-            className="choice-card-options"
-            aria-labelledby={title ? `${id}-question` : undefined}
-            value={picked[0]?.id ?? null}
-            readOnly={locked}
-            onValueChange={(value: string | null) => {
-              if (!value || unavailable.current || pending.current) return;
-              setError('');
-              setText('');
-              setSelected([value]);
-            }}
-          >
-            {options.map((option, index) => {
-              const on = picked.includes(option);
-              return (
-                <Radio.Root
-                  key={option.id}
-                  value={option.id}
-                  nativeButton
-                  render={<button type="button" />}
-                  className="answer-choice choice-card-row"
-                  data-chosen={on || undefined}
-                >
-                  <ChoiceBadge index={index} on={on} />
-                  <ChoiceCopy label={choiceAnswerText([option])} />
-                </Radio.Root>
-              );
-            })}
-          </RadioGroup>
-        )}
+        {options.map((option, index) => {
+          const on = picked.includes(option);
+          return (
+            <button
+              key={option.id}
+              type="button"
+              className="answer-choice choice-card-row"
+              data-chosen={on || undefined}
+              aria-pressed={multiple ? on : undefined}
+              aria-disabled={locked}
+              onClick={() => {
+                if (!multiple) return void answer([option], '');
+                if (unavailable.current || pending.current) return;
+                setError('');
+                setSelected((current) =>
+                  on ? current.filter((value) => value !== option.id) : [...current, option.id],
+                );
+              }}
+            >
+              <ChoiceBadge index={index} on={on} />
+              <ChoiceCopy label={choiceAnswerText([option])} />
+            </button>
+          );
+        })}
         <div className="choice-card-row choice-card-input">
           <ChoiceBadge on={Boolean(typed)}>
-            <PenLine size={14} />
+            <PencilSimpleIcon size="sm" />
           </ChoiceBadge>
           <input
             className="answer-choices-write"
@@ -256,7 +219,7 @@ export function AnswerChoices({
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              finish();
+              void answer(picked, typed);
             }}
           />
         </div>
@@ -277,14 +240,16 @@ export function AnswerChoices({
             Dismiss
           </button>
         )}
-        <button
-          type="button"
-          className="answer-choices-done choice-card-done"
-          aria-disabled={locked || !count}
-          onClick={finish}
-        >
-          Send
-        </button>
+        {(multiple || typed) && (
+          <button
+            type="button"
+            className="answer-choices-done choice-card-done"
+            aria-disabled={locked || !count}
+            onClick={() => void answer(picked, typed)}
+          >
+            Send
+          </button>
+        )}
       </div>
     </section>
   );

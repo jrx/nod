@@ -12,9 +12,11 @@ import { botIdOf } from './lib/bots';
 import { useAppState } from './hooks/use-app-state';
 import { prefetchPageData } from './hooks/use-page-data';
 import { useBrowserNotifications } from './hooks/use-browser-notifications';
-import { Button, Notice } from './components/controls';
+import { Button } from './ui/button';
+import { Notice } from './ui/notice';
 import { SetupProgress } from './components/setup-progress';
 import { ServerAccess } from './components/server-access';
+import { ChromeActivityBanner } from './components/chrome-activity-banner';
 import { ComputerNotice } from './components/computer-notice';
 import { DesktopUpdateToast } from './components/desktop-update-toast';
 import { SleepNotice } from './components/sleep-notice';
@@ -45,11 +47,7 @@ let workspace: Promise<typeof import('./workspace')> | undefined;
 export const loadWorkspace = () =>
   (workspace ??= Promise.all([
     import('./workspace'),
-    location.pathname === '/'
-      ? import('./pages/chat')
-      : botIdOf(location.pathname)
-        ? import('./pages/bot-chat')
-        : undefined,
+    location.pathname === '/' || botIdOf(location.pathname) ? import('./pages/chat') : undefined,
   ]).then(([view]) => view));
 const WorkspaceView = lazy(loadWorkspace);
 const Payment = lazy(() => import('./pages/payment').then((m) => ({ default: m.Payment })));
@@ -60,9 +58,7 @@ const Privacy = lazy(() => import('./pages/privacy').then((m) => ({ default: m.P
 const Onboarding = lazy(() => import('./pages/onboarding/entry'));
 const AccountSettings = lazy(() => import('./pages/settings'));
 const SurveyCard = lazy(() =>
-  Promise.all([import('./components/survey-card'), import('./components/survey-card.css')]).then(
-    ([m]) => ({ default: m.SurveyCard }),
-  ),
+  import('./components/survey-card').then((m) => ({ default: m.SurveyCard })),
 );
 
 function replayingOnboarding(path: string) {
@@ -75,11 +71,8 @@ function Workspace(props: WorkspaceProps) {
   useBrowserNotifications(props.session.user!.id, appState.state);
   useEffect(() => {
     const { path } = props;
-    if (path === '/usage' || path === '/vault')
-      prefetchPageData(['/api/vault', '/api/vault/activity', '/api/trust']);
     if (path === '/tasks') prefetchPageData(['/api/tasks', '/api/schedules']);
     if (path === '/apps') prefetchPageData(['/api/apps', '/api/apps/catalog']);
-    if (path === '/settings/memory') prefetchPageData(['/api/memory']);
   }, [props.path]);
   return (
     <Suspense fallback={progress}>
@@ -173,14 +166,16 @@ function AuthenticatedApp({
   useEffect(() => {
     if (settingsOpen) setSettingsMounted(true);
   }, [settingsOpen]);
-  const inSettingsArea = settingsOpen || path === '/usage' || path === '/vault';
   const settingsReturn = useRef<{ path: string; trigger: HTMLElement | null }>({
-    path: inSettingsArea || path === '/memory' ? '/' : path,
+    path: settingsOpen || path === '/memory' ? '/' : path,
     trigger: null,
   });
   useEffect(() => {
-    if (!inSettingsArea && path !== '/memory') settingsReturn.current = { path, trigger: null };
-  }, [path, inSettingsArea]);
+    if (path === '/settings/memory') prefetchPageData(['/api/memory']);
+    if (path === '/usage' || path === '/vault')
+      prefetchPageData(['/api/vault', '/api/vault/activity', '/api/trust']);
+    if (!settingsOpen && path !== '/memory') settingsReturn.current = { path, trigger: null };
+  }, [path, settingsOpen]);
   const [browserNotificationTarget, setBrowserNotificationTarget] = useState<string>();
   const [memorySource, setMemorySource] = useState(false);
   useEffect(() => {
@@ -208,12 +203,7 @@ function AuthenticatedApp({
     settingsSections.find((section) => section.label === tab)?.path ?? '/settings';
   const openSettings = (tab: AccountTab, trigger?: HTMLElement) => {
     const current = window.location.pathname;
-    if (
-      !isSettingsPage(current) &&
-      current !== '/usage' &&
-      current !== '/vault' &&
-      current !== '/memory'
-    )
+    if (!isSettingsPage(current) && current !== '/memory')
       settingsReturn.current = {
         path: current,
         trigger:
@@ -282,6 +272,11 @@ function AuthenticatedApp({
         return;
       const url = new URL(link.href);
       if (url.origin !== window.location.origin || url.search || url.hash) return;
+      if (botIdOf(url.pathname)) {
+        event.preventDefault();
+        navigate(url.pathname);
+        return;
+      }
       const destination = appPagePath(url.pathname);
       if (!destination) return;
       event.preventDefault();
@@ -291,7 +286,6 @@ function AuthenticatedApp({
     return () => document.removeEventListener('click', openAppLink);
   }, []);
   useEffect(() => {
-    if (!desktopSettingsAvailable()) return;
     const shortcut = (event: KeyboardEvent) => {
       const modifier = /Mac|iPhone|iPad/.test(navigator.platform)
         ? event.metaKey && !event.ctrlKey
@@ -319,20 +313,21 @@ function AuthenticatedApp({
   }, [settingsOpen]);
   const account: AccountControls = {
     user: session.user!,
+    analyticsId: session.analyticsId,
+    appVersion: session.analytics?.appVersion,
     theme: session.settings!.theme,
     usageData: session.settings!.usageData,
     traces: session.capabilities.traces ? session.settings!.traces : undefined,
-    teamBotsNotified: session.settings!.teamBotsNotified,
-    teamBotsDismissed: session.settings!.teamBotsDismissed,
     botsIntroSeen: session.settings!.botsIntroSeen,
+    toolOutputRetentionDays: session.settings!.toolOutputRetentionDays ?? 0,
     saving,
     onSettings: openSettings,
     onTheme: (theme) => onAccountUpdate({ theme }),
     onUsageData: (usageData) => onAccountUpdate({ usageData }),
     onTraces: (traces) => onAccountUpdate({ traces }),
-    onTeamBotsNotify: () => onAccountUpdate({ teamBotsNotified: true }),
-    onTeamBotsDismiss: () => onAccountUpdate({ teamBotsDismissed: true }),
     onBotsIntroSeen: () => onAccountUpdate({ botsIntroSeen: true }),
+    onToolOutputRetention: (toolOutputRetentionDays) =>
+      onAccountUpdate({ toolOutputRetentionDays }),
   };
   const allowed = path !== '/browser' || session.capabilities.developer;
   const payment = /^\/payments\/([^/]+)\/?$/.exec(path);
@@ -341,7 +336,7 @@ function AuthenticatedApp({
       {!allowed ? (
         <main className="empty-state">
           <h1>This page isn’t here.</h1>
-          <Button variant="outline" onClick={() => navigate('/')}>
+          <Button variant="secondary" onClick={() => navigate('/')}>
             Back to chat
           </Button>
         </main>
@@ -389,7 +384,8 @@ function AuthenticatedApp({
             </Suspense>
           )}
           <Workspace
-            path={path}
+            path={settingsOpen ? settingsReturn.current.path : path}
+            covered={settingsOpen}
             session={session}
             account={account}
             initialFocusMessageId={browserNotificationTarget}
@@ -402,6 +398,7 @@ function AuthenticatedApp({
                   open={settingsOpen}
                   initialTab={settingsTab}
                   openRequest={settingsRequest}
+                  onSection={openSettings}
                   onOpenSource={(messageId, botId) => {
                     setMemorySource(true);
                     window.dispatchEvent(
@@ -534,7 +531,7 @@ function AccountApp({
           <div className="notice-actions">
             {path !== '/' && (
               <Button
-                variant="outline"
+                variant="secondary"
                 onClick={() => {
                   window.history.replaceState(null, '', '/');
                   setPath('/');
@@ -544,7 +541,7 @@ function AccountApp({
                 Back to chat
               </Button>
             )}
-            <Button variant="outline" onClick={() => void sessionState.refresh()}>
+            <Button variant="secondary" onClick={() => void sessionState.refresh()}>
               Try again
             </Button>
           </div>
@@ -555,7 +552,7 @@ function AccountApp({
     return (
       <main className="initial-loading">
         <Notice>{sessionState.error || 'Nod could not be opened.'}</Notice>
-        <Button variant="outline" onClick={() => void sessionState.refresh()}>
+        <Button variant="secondary" onClick={() => void sessionState.refresh()}>
           Try again
         </Button>
       </main>
@@ -623,6 +620,7 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
       {desktopSettingsAvailable() && !updating && (
         <div className="desktop-toasts">
           {desktopRuntimeAvailable() && <ComputerNotice />}
+          {desktopRuntimeAvailable() && <ChromeActivityBanner />}
           {desktopRuntimeAvailable() && <SleepNotice />}
           <DesktopUpdateToast />
         </div>

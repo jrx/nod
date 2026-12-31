@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import pg from 'pg';
@@ -236,6 +237,19 @@ for (const id of ids) await tools.nod({ action: 'schedule_pause', args: { id } }
     const requestCalls = current
       .filter((entry) => entry.role === 'assistant')
       .flatMap((entry) => (Array.isArray(entry.content) ? entry.content : []));
+    if (
+      gmailCheck.text.includes('Open a task card first.') &&
+      !calls.some((call) => call.includes('\\"start\\"'))
+    )
+      return {
+        call: tool('task', {
+          action: 'start',
+          title: 'Synthetic Gmail check',
+          message: 'Checking fixture Gmail.',
+          doneWhen: 'The fixture inbox is checked',
+          now: 'Working',
+        }),
+      };
     if (!requestCalls.some((part) => part.name === 'apps'))
       return {
         call: {
@@ -243,6 +257,28 @@ for (const id of ids) await tools.nod({ action: 'schedule_pause', args: { id } }
           arguments: { action: 'SEARCH_TOOLS', args: { query: 'GMAIL_GET_PROFILE' } },
         },
       };
+    const then: { action: string; args: Record<string, string> } | undefined =
+      gmailCheck.text.includes('Then list fixture Gmail labels.')
+        ? { action: 'GMAIL_LIST_LABELS', args: {} }
+        : gmailCheck.text.includes('Then email fixture Gmail labels to owner@example.test.')
+          ? {
+              action: 'GMAIL_SEND_EMAIL',
+              args: {
+                recipient_email: 'owner@example.test',
+                subject: 'Labels',
+                body: 'Synthetic.',
+              },
+            }
+          : undefined;
+    if (
+      then &&
+      !requestCalls.some(
+        (part) =>
+          part.name === 'apps' &&
+          (part as { arguments?: { action?: unknown } }).arguments?.action === then.action,
+      )
+    )
+      return { call: { name: 'apps', arguments: then } };
     if (gmailCheck.text.includes('Use the fixture page if Gmail is unavailable.')) {
       if (!requestCalls.some((part) => part.name === 'nod_tool_search'))
         return {
@@ -270,11 +306,19 @@ for (const id of ids) await tools.nod({ action: 'schedule_pause', args: { id } }
           },
         };
     }
+    if (then && gmailCheck.text.includes('Keep the result quiet.')) return { text: 'NO_REPLY' };
     if (!requestCalls.some((part) => part.name === 'send_message'))
       return {
         call: {
           name: 'send_message',
-          arguments: { text: 'The connection service blocked the Gmail check.', intent: 'final' },
+          arguments: {
+            text: current.some(
+              (entry) => entry.role === 'toolResult' && textOf(entry).includes('HTTP 503'),
+            )
+              ? 'The connection service blocked the Gmail check.'
+              : 'Checked fixture Gmail.',
+            intent: 'final',
+          },
         },
       };
     return { text: '' };
@@ -352,6 +396,8 @@ async function waitForGate(path: string, signal?: AbortSignal) {
   return true;
 }
 
+const portInUse = 98;
+
 async function serve() {
   const directory = process.env.NOD_E2E_DIRECTORY!;
   const port = Number(process.env.PORT);
@@ -393,19 +439,30 @@ async function serve() {
     integration.provider.createSession = async () => {
       throw new IntegrationConnectionError('unavailable', 'session', 503, 'service_unavailable');
     };
-  if (outage === 'search') {
+  if (outage?.startsWith('search')) {
     const createSession = integration.provider.createSession.bind(integration.provider);
-    integration.provider.createSession = async (...args) => ({
-      ...(await createSession(...args)),
-      search: async () => {
-        throw new IntegrationConnectionError(
-          'unavailable',
-          'session',
-          503,
-          'security_service_unavailable',
-        );
-      },
-    });
+    let refused = false;
+    integration.provider.createSession = async (...args) => {
+      const session = await createSession(...args);
+      return {
+        ...session,
+        search: async (...query: Parameters<typeof session.search>) => {
+          if (outage === 'search-once' && refused) return session.search(...query);
+          const retried = refused;
+          refused = true;
+          if (outage === 'search-failed' || (outage === 'search-then-failed' && retried))
+            throw Object.assign(new Error('Synthetic Gmail sign-in expired.'), { status: 401 });
+          if (outage === 'search-down')
+            throw Object.assign(new Error('Synthetic Gmail is down.'), { status: 502 });
+          throw new IntegrationConnectionError(
+            'unavailable',
+            'session',
+            503,
+            outage === 'search' ? 'security_service_unavailable' : 'service_unavailable',
+          );
+        },
+      };
+    };
   }
   const checker = {
     id: 'scripted-checker',
@@ -420,6 +477,8 @@ async function serve() {
       if (input.purpose === 'confirmation')
         return { text: 'Confirm this action?', action: 'Confirm', decline: 'Cancel' };
       if (!input.action) return undefined;
+      if (input.action.name === 'GMAIL_LIST_LABELS') return { run: true, source: 'read' };
+      if (input.action.name === 'GMAIL_SEND_EMAIL') return { run: true, source: 'schedule:0' };
       const said = input.userMessages ?? [];
       const asks = {
         NOD_schedule_pause: /^pause my synthetic/i,
@@ -527,15 +586,22 @@ async function serve() {
       }),
       integrations: integration.provider,
       scheduledReadRetryDelayMs: () => 50,
-      speech: { id: 'disabled', configured: false, synthesize: unavailable },
-      keyStore: { id: 'scripted', configured: true, getKey: async () => key },
+      speech: { configured: false, synthesize: unavailable },
+      keyStore: { configured: true, getKey: async () => key },
       model: { provider: 'openai', name: 'scripted', configured: true },
       ...(process.env.NOD_E2E_CHECKER === '1' ? { onboardingCurator: checker } : {}),
       ...(process.env.NOD_E2E_MEMORY === '1' ? { memoryCurator: memory } : {}),
     },
     { heartbeat: false },
   );
-  await application.app.listen({ host: '127.0.0.1', port });
+  integration.register(application.app);
+  try {
+    await application.app.listen({ host: '127.0.0.1', port });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+    console.error(error);
+    process.exit(portInUse);
+  }
   console.log(JSON.stringify({ ready: true, key: await accessKey(process.env.NOD_DATA_ROOT) }));
 }
 
@@ -552,7 +618,8 @@ export async function startNod(
     checker?: boolean;
     memory?: boolean;
     nodeEnv?: string;
-    appOutage?: 'session' | 'search';
+    appOutage?:
+      'session' | 'search' | 'search-once' | 'search-failed' | 'search-then-failed' | 'search-down';
   } = {},
 ) {
   const base = new URL(process.env.TEST_DATABASE_URL!);
@@ -566,13 +633,13 @@ export async function startNod(
   const pool = new pg.Pool({ connectionString: database.href, max: 3 });
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'nod-e2e-')));
   await mkdir(join(directory, 'gates'), { recursive: true });
-  const port = await freePort();
-  const url = `http://localhost:${port}`;
+  let port = await freePort();
+  let url = `http://localhost:${port}`;
   let child: ChildProcess | undefined;
   let key = '';
   const output: string[] = [];
 
-  async function boot() {
+  async function boot(retryPort = false) {
     child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), self], {
       cwd: directory,
       env: {
@@ -593,10 +660,11 @@ export async function startNod(
     });
     child.stderr!.on('data', (chunk) => output.push(String(chunk)));
     const lines = createInterface({ input: child.stdout! });
-    key = await new Promise<string>((resolve, reject) => {
-      child!.once('exit', (code) =>
-        reject(new Error(`Nod exited with ${code} before it was ready:\n${output.join('')}`)),
-      );
+    const ready = await new Promise<string | null>((resolve, reject) => {
+      child!.once('exit', (code) => {
+        if (retryPort && code === portInUse) resolve(null);
+        else reject(new Error(`Nod exited with ${code} before it was ready:\n${output.join('')}`));
+      });
       lines.on('line', (line) => {
         output.push(line);
         try {
@@ -605,6 +673,11 @@ export async function startNod(
         } catch {}
       });
     });
+    if (ready === null) {
+      port = await freePort();
+      url = `http://localhost:${port}`;
+      await boot();
+    } else key = ready;
   }
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -640,7 +713,7 @@ export async function startNod(
   }
 
   try {
-    await boot();
+    await boot(true);
     await call('PATCH', '/api/account', { onboardingCompleted: true });
   } catch (error) {
     await close().catch(() => {});
@@ -661,6 +734,21 @@ export async function startNod(
         ...(options.replyTo ? { replyToMessageId: options.replyTo } : {}),
         ...(options.botId ? { botId: options.botId } : {}),
       });
+    },
+    async connect(slug: string) {
+      const consent = await call<{ url: string }>('POST', `/api/apps/${slug}/connect`, {});
+      const headers = { cookie: `nod-access-${port}=${key}`, origin: url };
+      const accepted = await fetch(`${url}${new URL(consent.url).pathname}`, {
+        method: 'POST',
+        headers,
+        redirect: 'manual',
+      });
+      const callback = new URL(accepted.headers.get('location') ?? '');
+      const done = await fetch(`${url}${callback.pathname}${callback.search}`, {
+        headers,
+        redirect: 'manual',
+      });
+      if (done.status >= 400) throw new Error(`Connecting ${slug} failed with ${done.status}.`);
     },
     async release(text: string) {
       await writeFile(gate(directory, text), '');
@@ -700,24 +788,73 @@ export async function startNod(
       await exited;
     },
     async restart() {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise((done) => child!.once('exit', done));
+        child.kill('SIGTERM');
+        await exited;
+      }
       await boot();
     },
     close,
-    directory,
-    async violations(expected: { failed?: number } = {}) {
+    async recoveredViolations() {
+      await nod.settle(60);
+      const interrupted = await query<{ id: string }>(
+        `SELECT m.id FROM tasks t JOIN turns u ON u.task_id=t.id
+         JOIN messages m ON m.stream_id=concat('failure:',u.id)
+         WHERE t.state='open' AND u.error='Interrupted.'
+           AND NOT EXISTS (SELECT 1 FROM turns l WHERE l.task_id=t.id AND l.created_at>u.created_at)`,
+      );
+      for (const notice of interrupted) await nod.send('continue', { replyTo: notice.id });
+      await nod.settle(60);
+      const [{ failed }] = await query<{ failed: number }>(
+        "SELECT count(*)::int AS failed FROM turns WHERE status='failed' AND error='Interrupted.'",
+      );
+      return nod.violations({ failed: failed! });
+    },
+    async violations(expected: { failed?: number; running?: boolean } = {}) {
       const problems: string[] = [];
-      const stuck = await query<{ id: string; status: string }>(
-        "SELECT id,status FROM turns WHERE status IN ('queued','running')",
+      if (!expected.running) {
+        const stuck = await query<{ id: string; status: string }>(
+          "SELECT id,status FROM turns WHERE status IN ('queued','running')",
+        );
+        if (stuck.length) problems.push(`${stuck.length} turns are still ${stuck[0]!.status}`);
+        const open = await query<{ title: string }>("SELECT title FROM tasks WHERE state='open'");
+        for (const task of open) problems.push(`task "${task.title}" is still open`);
+        const failed = await query<{ id: string; error: string }>(
+          "SELECT id,error FROM turns WHERE status='failed'",
+        );
+        if (failed.length !== (expected.failed ?? 0))
+          problems.push(
+            `${failed.length} turns failed: ${failed.map((row) => row.error).join('; ')}`,
+          );
+        const undecided = await query<{ action: string; status: string }>(
+          `SELECT a.action,a.status FROM approvals a JOIN turns u ON u.id=a.execution_turn_id
+           WHERE a.status='executing' OR (a.status='confirmed' AND u.status NOT IN ('failed','cancelled'))`,
+        );
+        for (const approval of undecided)
+          problems.push(`approved ${approval.action} is still ${approval.status}`);
+        const unanswered = await query<{ text: string }>(
+          `SELECT m.text FROM messages m WHERE m.role='user' AND m.owner_id=$1 AND m.hidden_at IS NULL
+             AND m.assistant_reaction IS NULL
+             AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.source_message_id=m.id)
+             AND NOT EXISTS (SELECT 1 FROM turns u WHERE (u.message_id=m.id OR u.id=m.turn_id)
+               AND EXISTS (SELECT 1 FROM turns l WHERE (l.id=u.id
+                 OR (u.status='failed' AND l.session_id=u.session_id AND l.created_at>u.created_at))
+                 AND (l.status='cancelled'
+                   OR EXISTS (SELECT 1 FROM messages a WHERE a.turn_id=l.id AND a.role='assistant'))))`,
+          [ownerId],
+        );
+        for (const message of unanswered) problems.push(`no answer to "${message.text}"`);
+      }
+      const paused = await query<{ status: string; enabled: boolean }>(
+        `SELECT a.status,s.enabled FROM approvals a
+         JOIN schedules s ON s.id::text=a.args->>'id' AND s.owner_id=a.owner_id
+         WHERE a.action='NOD_schedule_pause' AND a.status NOT IN ('executing','uncertain')
+           AND s.enabled=(a.status='completed')`,
       );
-      if (stuck.length) problems.push(`${stuck.length} turns are still ${stuck[0]!.status}`);
-      const open = await query<{ title: string }>("SELECT title FROM tasks WHERE state='open'");
-      for (const task of open) problems.push(`task "${task.title}" is still open`);
-      const failed = await query<{ id: string; error: string }>(
-        "SELECT id,error FROM turns WHERE status='failed'",
-      );
-      if (failed.length !== (expected.failed ?? 0))
+      for (const approval of paused)
         problems.push(
-          `${failed.length} turns failed: ${failed.map((row) => row.error).join('; ')}`,
+          `a ${approval.status} schedule pause left the schedule ${approval.enabled ? 'on' : 'paused'}`,
         );
       const unbound = await query<{ title: string; source: string; prompt: string }>(
         `SELECT t.title,m.text AS source,u.prompt FROM tasks t
@@ -727,15 +864,6 @@ export async function startNod(
       );
       for (const task of unbound)
         problems.push(`task "${task.title}" started from "${task.prompt}" for "${task.source}"`);
-      const unanswered = await query<{ text: string }>(
-        `SELECT m.text FROM messages m WHERE m.role='user' AND m.owner_id=$1 AND m.hidden_at IS NULL
-           AND m.assistant_reaction IS NULL
-           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.source_message_id=m.id)
-           AND NOT EXISTS (SELECT 1 FROM turns u WHERE (u.message_id=m.id OR u.id=m.turn_id)
-             AND EXISTS (SELECT 1 FROM messages a WHERE a.turn_id=u.id AND a.role='assistant'))`,
-        [ownerId],
-      );
-      for (const message of unanswered) problems.push(`no answer to "${message.text}"`);
       const repeated = await query<{ message_id: string; count: number }>(
         `SELECT message_id,count(*)::int AS count FROM turns
          WHERE message_id IS NOT NULL AND source='user' GROUP BY message_id HAVING count(*)>1`,
@@ -745,6 +873,37 @@ export async function startNod(
     },
   };
   return nod;
+}
+
+export const orderCount = Number(process.env.NOD_TEST_ORDERS) || 5;
+
+export async function playOrders<Step extends string>(
+  t: TestContext,
+  replay: string,
+  order: (random: () => number) => Step[],
+  play: (order: Step[], seed: number) => Promise<void>,
+) {
+  const first = Number(process.env.NOD_TEST_ORDER_SEED) || randomInt(1, 2 ** 31);
+  const start = `${t.name}: NOD_TEST_ORDER_SEED=${first} NOD_TEST_ORDERS=${orderCount}`;
+  console.error(start);
+  t.diagnostic(start);
+  for (let index = 0; index < orderCount; index++) {
+    const seed = first + index;
+    let state = seed;
+    const steps = order(() => {
+      state = (state + 0x6d2b79f5) | 0;
+      let value = Math.imul(state ^ (state >>> 15), 1 | state);
+      value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    });
+    t.diagnostic(`order ${seed}: ${steps.join(', ')}`);
+    await play(steps, seed).catch((error: unknown) => {
+      throw new Error(
+        `Order ${seed} (${steps.join(', ')}) broke a rule. Replay it with NOD_TEST_ORDER_SEED=${first} NOD_TEST_ORDERS=${index + 1} ${replay}`,
+        { cause: error },
+      );
+    });
+  }
 }
 
 if (process.env.NOD_E2E_SERVE === '1' && import.meta.main) await serve();

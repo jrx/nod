@@ -1,6 +1,5 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { cardNumber } from './personal-data.ts';
-import { secretToken } from './redaction.ts';
 import {
   memoryAreas,
   noteChars,
@@ -11,29 +10,17 @@ import {
   type MemorySource,
   type MemoryView,
 } from '../shared/memory.ts';
+import { holdsCard, secretToken } from '../shared/secret-text.ts';
 
 export const areas = memoryAreas;
 export const maxBytes = 256 * 1024;
 
-const digitRun = /\d+(?:[\s-]+\d+)*/g;
 const keyOrLoginLink = new RegExp(
   String.raw`https?:\/\/[^\s/@]+:[^\s/@]+@|` + secretToken.source,
   'i',
 );
-function holdsCard(run: string) {
-  const groups = run.split(/[\s-]+/);
-  for (let start = 0; start < groups.length; start++) {
-    let digits = '';
-    for (let end = start; end < groups.length; end++) {
-      digits += groups[end];
-      if (digits.length > 19) break;
-      if (cardNumber(digits)) return true;
-    }
-  }
-  return false;
-}
 export function personalSecret(text: string) {
-  return keyOrLoginLink.test(text) || [...text.matchAll(digitRun)].some(([run]) => holdsCard(run));
+  return keyOrLoginLink.test(text) || holdsCard(text);
 }
 const slugPattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
 export function unsafe(...texts: Array<string | undefined>) {
@@ -107,6 +94,13 @@ export const factSchema = z
   .strict()
   .refine((fact) => !fact.validFrom || !fact.validTo || fact.validFrom <= fact.validTo);
 
+const fingerprint = z.hash('sha256');
+const correction = z.object({
+  cited: fingerprint,
+  support: z.array(fingerprint).min(1),
+  target: fingerprint.optional(),
+  messages: z.array(id).min(1).optional(),
+});
 const entryFields = z.object({
   area,
   slug,
@@ -120,6 +114,11 @@ const entryFields = z.object({
   fact: factSchema.optional().catch(undefined),
   quote: lines(400).optional().catch(undefined),
   bot: z.uuid().optional(),
+  revision: id.optional().catch(undefined),
+  corrections: z
+    .array(z.union([correction, fingerprint]))
+    .optional()
+    .catch(undefined),
 });
 const evidenced = (entry: z.infer<typeof entryFields>) =>
   entry.sources.length > 0 || !!entry.edited || entry.origin === 'email';
@@ -138,6 +137,8 @@ const archivedSchema = entryFields
       'manual',
     ]),
     by: path.optional(),
+    successor: id.optional().catch(undefined),
+    forgetWith: id.optional().catch(undefined),
   })
   .refine(evidenced);
 const watermark = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z\/[0-9a-f-]{36}$/;
@@ -192,8 +193,11 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const tokens = (value: string) =>
   [...segmenter.segment(fold(value))].filter((part) => part.isWordLike).map((part) => part.segment);
-const words = (value: string) =>
-  tokens(value).filter((word) => word.length > 1 || /\p{N}/u.test(word) || cjk.test(word));
+export const words = (value: string) =>
+  tokens(value)
+    .map((word) => word.replace(/['’]s$/, ''))
+    .filter((word) => word.length > 1 || /\p{N}/u.test(word) || cjk.test(word));
+export const allowsPrefix = (term: string) => term.length > 2 || cjk.test(term);
 export const sameKey = (value: string) => tokens(value).join(' ');
 export const same = (a: string, b: string) => {
   const left = sameKey(a);
@@ -232,9 +236,90 @@ export const slugFor = (tree: Tree, target: Area, text: string) =>
 export const areaEntries = (tree: Tree, target: Area) =>
   tree.entries.filter((entry) => entry.area === target);
 
-export function archive(tree: Tree, entry: Entry, reason: Reason, now: string, by?: string) {
+export function replacedBy(item: Archived, next: Entry) {
+  const revision = item.successor ?? item.forgetWith;
+  return revision ? revision === next.revision : item.by === pathOf(next);
+}
+
+export function versionHistory(tree: Tree, entry: Entry, purpose: 'forget' | 'replay') {
+  const versions = new Set<Entry>([entry]);
+  if (purpose === 'forget' && !entry.revision) {
+    for (const item of tree.archive)
+      if (
+        !item.revision &&
+        !item.successor &&
+        !item.forgetWith &&
+        !item.by &&
+        pathOf(item) === pathOf(entry)
+      )
+        versions.add(item);
+  }
+  for (const version of versions) {
+    for (const item of tree.archive) {
+      if (purpose === 'replay' && !item.successor && !item.forgetWith) continue;
+      if (replacedBy(item, version)) versions.add(item);
+    }
+  }
+  return versions;
+}
+
+export function archiveRecovery(tree: Tree) {
+  const revisions = new Map<string, Entry | Archived | undefined>();
+  for (const note of [...tree.entries, ...tree.archive]) {
+    if (note.revision)
+      revisions.set(note.revision, revisions.has(note.revision) ? undefined : note);
+  }
+  return (item: Archived): { recovery: 'restore' | 'copy'; successor?: Entry } => {
+    const seen = new Set<Archived>();
+    let version = item;
+    while (version.reason === 'superseded') {
+      const next = version.successor && revisions.get(version.successor);
+      if (!next || pathOf(next) !== (version.by ?? pathOf(version)) || seen.has(version))
+        return { recovery: 'copy' };
+      if (!('archived' in next)) return { recovery: 'restore', successor: next };
+      seen.add(version);
+      version = next;
+    }
+    if (
+      version !== item &&
+      (version.by ||
+        version.reason === 'duplicate' ||
+        version.reason === 'merged' ||
+        locate(tree, pathOf(version)))
+    )
+      return { recovery: 'copy' };
+    return { recovery: 'restore' };
+  };
+}
+
+export function archive(
+  tree: Tree,
+  entry: Entry,
+  reason: Reason,
+  now: string,
+  by?: Entry,
+  link: 'replace' | 'merge' = 'replace',
+) {
+  const target = by && pathOf(by);
+  const revision = by && (by.revision ??= randomUUID());
+  if (revision && link === 'merge')
+    tree.archive = tree.archive.map((item) =>
+      item.successor === revision ? { ...item, successor: undefined, forgetWith: revision } : item,
+    );
+  let archived = now;
+  while (tree.archive.some((item) => item.archived === archived && pathOf(item) === pathOf(entry)))
+    archived = new Date(Date.parse(archived) + 1).toISOString();
   tree.entries = tree.entries.filter((item) => item !== entry);
-  tree.archive = [...tree.archive, { ...entry, archived: now, reason, ...(by ? { by } : {}) }];
+  tree.archive = [
+    ...tree.archive,
+    {
+      ...entry,
+      archived,
+      reason,
+      ...(target && target !== pathOf(entry) ? { by: target } : {}),
+      ...(revision && (link === 'merge' ? { forgetWith: revision } : { successor: revision })),
+    },
+  ];
 }
 
 export function parse(bytes?: Uint8Array): Tree {
@@ -380,9 +465,7 @@ export function indexLayout(tree: Tree, options: { tentative?: boolean } = {}) {
 }
 
 const matches = (tokens: string[], term: string) =>
-  tokens.some(
-    (token) => token === term || ((term.length > 2 || cjk.test(term)) && token.startsWith(term)),
-  );
+  tokens.some((token) => token === term || (allowsPrefix(term) && token.startsWith(term)));
 
 const brief = (entry: Entry) => ({
   path: pathOf(entry),
@@ -442,6 +525,7 @@ export function view(
   source: (id: string) => MemorySource,
   task: (turn: string | undefined) => string | null = () => null,
 ): Omit<MemoryView, 'addedSkills'> {
+  const recover = archiveRecovery(tree);
   const sources = (entry: Entry) =>
     entry.sources.map((id) => {
       const found = source(id);
@@ -472,6 +556,7 @@ export function view(
       area: entry.area,
       text: entry.text,
       reason: entry.reason,
+      recovery: recover(entry).recovery,
       by: entry.by ?? null,
       archived: entry.archived,
       sources: sources(entry),

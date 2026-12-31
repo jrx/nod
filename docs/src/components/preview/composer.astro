@@ -1,0 +1,39 @@
+---
+import Icon from './icon.astro';
+
+type Props = {
+  placeholder: string;
+  workingPlaceholder?: string;
+  value?: string;
+  working?: boolean;
+};
+
+const { placeholder, workingPlaceholder = placeholder, value = '', working = false } = Astro.props;
+---
+
+<div class="composer-wrap">
+  <div
+    class="composer"
+    data-np-composer
+    data-working={working ? '' : undefined}
+    data-placeholder={placeholder}
+    data-working-placeholder={workingPlaceholder}
+  >
+    <div class="composer-editor message-text">
+      <p class={value ? undefined : 'is-editor-empty'} data-np-input>
+        {value || (working ? workingPlaceholder : placeholder)}
+      </p>
+    </div>
+    <div class="composer-tools">
+      <span></span>
+      <div class="composer-right">
+        <span class="button button-ghost button-square"><Icon name="paperclip" /></span>
+        <span class="button button-ghost button-square"><Icon name="mic" /></span>
+        <span class="button button-ghost button-square stop-button"><Icon name="square" /></span>
+        <span class="button button-brand button-square send-button" data-disabled={value ? undefined : ''}>
+          <Icon name="arrow-up" />
+        </span>
+      </div>
+    </div>
+  </div>
+</div>

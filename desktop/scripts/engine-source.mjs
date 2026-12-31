@@ -8,6 +8,7 @@ export async function copyEngineSource({ root, target, platform = 'darwin' }) {
     'src',
     'docs/src/content/docs',
     'dist/web',
+    'extension/chrome',
     'LICENSE',
     'NOTICE',
     'desktop/main/engine.mjs',
@@ -15,16 +16,24 @@ export async function copyEngineSource({ root, target, platform = 'darwin' }) {
     'desktop/main/system-certificates.mjs',
     'desktop/runtime/index.mjs',
     'desktop/runtime/assets.mjs',
+    'desktop/runtime/commands.mjs',
+    'desktop/runtime/computer.mjs',
+    'desktop/runtime/computer-facts.mjs',
     'desktop/runtime/database.mjs',
+    'desktop/runtime/files.mjs',
     'desktop/runtime/guest-config.mjs',
     ...(platform === 'win32'
-      ? ['desktop/runtime/windows.mjs', 'desktop/runtime/protect-profile.ps1']
+      ? [
+          'desktop/runtime/windows.mjs',
+          'desktop/runtime/windows-guest.py',
+          'desktop/runtime/protect-profile.ps1',
+        ]
       : []),
   ]) {
     await mkdir(dirname(join(target, path)), { recursive: true });
     await copyBundleSource(join(root, path), join(target, path), (file) => {
       const path = relative(root, file).replaceAll('\\', '/');
-      if (/^dist\/web\/assets\/Geist(?:Mono)?-Core-[\w-]{8}\.woff2$/.test(path)) return false;
+      if (/^dist\/web\/assets\/GeistMono-Core-[\w-]{8}\.woff2$/.test(path)) return false;
       return !/^src\/web(?:\/|$)|\.(?:map|tsbuildinfo|br)$|\.d\.(?:ts|mts|cts)$/.test(path);
     });
   }

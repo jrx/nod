@@ -120,6 +120,7 @@ export async function withServiceAnalytics<T>(
   signal?: AbortSignal,
   succeeded: (result: T) => boolean = () => true,
   classify: (value: unknown) => ServiceFailureReason = serviceFailureReason,
+  shouldCaptureError: (error: unknown) => boolean = () => true,
 ) {
   const started = performance.now();
   const capture = (outcome: 'succeeded' | 'failed' | 'cancelled', error?: unknown) =>
@@ -143,7 +144,7 @@ export async function withServiceAnalytics<T>(
     capture(succeeded(result) ? 'succeeded' : 'failed', result);
     return result;
   } catch (error) {
-    capture(signal?.aborted ? 'cancelled' : 'failed', error);
+    if (shouldCaptureError(error)) capture(signal?.aborted ? 'cancelled' : 'failed', error);
     throw error;
   }
 }
@@ -159,7 +160,7 @@ export async function captureConnectionInventory(
   includeApps = true,
 ) {
   const consent = analytics.consent(ownerId);
-  if (!consent.enabled || !(await analytics.permitted(ownerId))) return;
+  if (!consent.enabled) return;
   const connections = await read();
   if (consent.signal.aborted || analytics.consent(ownerId).version !== consent.version) return;
   if (includeApps) {
