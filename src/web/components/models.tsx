@@ -93,7 +93,7 @@ import Select from '../ui/select';
 import './models.css';
 
 const listsPrices = (provider: ModelProvider) =>
-  provider === 'openrouter' || provider === 'hostinger' || provider === 'bifrost';
+  ['openrouter', 'hostinger', 'bifrost', 'cortecs'].includes(provider);
 
 const modelProviderLogos: Partial<Record<ModelProvider, string>> = {
   openai: 'models/openai',

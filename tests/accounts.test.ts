@@ -4268,6 +4268,19 @@ describe('Cortecs model transport', () => {
           ...context,
           messages: [
             ...context.messages,
+            {
+              ...first,
+              provider: 'compatible',
+              content: [{ ...tool, id: 'functions.lookup:12' }],
+            },
+            {
+              role: 'toolResult',
+              toolCallId: 'functions.lookup:12',
+              toolName: 'lookup',
+              content: [{ type: 'text', text: '12' }],
+              isError: false,
+              timestamp: 1,
+            },
             first,
             {
               role: 'toolResult',
@@ -4284,9 +4297,14 @@ describe('Cortecs model transport', () => {
           maxTokens: 128,
           fetch: async (_input, init) => {
             const body = JSON.parse(String(init?.body));
-            const assistant = body.messages.find(
+            const [moved, assistant] = body.messages.filter(
               (message: { role: string }) => message.role === 'assistant',
             );
+            const [movedResult] = body.messages.filter(
+              (message: { role: string }) => message.role === 'tool',
+            );
+            assert.match(moved.tool_calls[0].id, /^[A-Za-z0-9]{9}$/);
+            assert.equal(movedResult.tool_call_id, moved.tool_calls[0].id);
             assert.equal(assistant.reasoning_content, 'Check the number.');
             assert.equal(assistant.tool_calls[0].id, tool.id);
             assert.equal(body.messages.at(-1).tool_call_id, tool.id);
